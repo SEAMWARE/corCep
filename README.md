@@ -80,7 +80,7 @@ that commit (`GET /build`) - coraine's CI runs these tests against the coraine i
 have no releases of their own:
 
 ```
-corCep 0.9.0
+corCep 0.9.1
   corCep     e4f1ca336bcd
   corBase    773e6fe8fe2c
   ...
