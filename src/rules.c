@@ -1449,7 +1449,7 @@ CepRules* rulesLoad(void)
 
   CepResponse resp;
   const char* before = tenantUse(cep.rulesTenant);   // the rules' own tenant
-  bool        got    = cepTransport->get(&alloc, "/entities", "type=Rule&options=keyValues&limit=1000", &resp);
+  bool        got    = getAll(&alloc, cepTransport->get, "/entities", "type=Rule&options=keyValues", &resp);
   tenantUse(before);
 
   if (got && nonexistentTenant(&resp))

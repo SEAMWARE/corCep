@@ -20,6 +20,7 @@
 #include "corTree/corTreeLookup.h"               // corTreeLookup
 
 #include "corCep.h"
+#include "cepTransport.h"                       // transportHttp
 
 
 
@@ -170,7 +171,7 @@ static const char* inTenant(const char* tenant)
 static bool sweep(CorAlloc* allocP, bool keepRules)
 {
   CepResponse resp;
-  bool        got = brokerRequest(allocP, CorVerbGet, "/subscriptions", "limit=1000", NULL, &resp);
+  bool        got = getAll(allocP, transportHttp.get, "/subscriptions", NULL, &resp);
 
   if (got && nonexistentTenant(&resp))
     return true;                                 // a tenant with nothing in it yet: no subscriptions to remove

@@ -371,10 +371,10 @@ static CorNode* targetsGet(CorAlloc* allocP, CepAction* aP, bool values, char* w
     return listP;
   }
 
-  snprintf(query, sizeof(query), "type=%s%s%s&options=keyValues&limit=1000", urlEncode(allocP, aP->type),
+  snprintf(query, sizeof(query), "type=%s%s%s&options=keyValues", urlEncode(allocP, aP->type),
            (aP->q != NULL) ? "&q=" : "", (aP->q != NULL) ? urlEncode(allocP, aP->q) : "");
 
-  if ((cepTransport->get(allocP, "/entities", query, &resp) == false) || (resp.status != 200) || (resp.body == NULL) || (resp.body->type != CorArray))
+  if ((getAll(allocP, cepTransport->get, "/entities", query, &resp) == false) || (resp.status != 200) || (resp.body == NULL) || (resp.body->type != CorArray))
   {
     brokerFailed(why, whyLen, "GET /entities", &resp);
     return NULL;

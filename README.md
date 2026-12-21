@@ -372,7 +372,7 @@ log says why (`POST subscription ...`).
 ### Group targets
 
 An action's target is one `entity`, or a `type` with an optional `q`: every entity of the type that matches,
-found when the action runs (`GET /entities?type=...&q=...`, at most 1000) - a light added to the room is in the
+found when the action runs (`GET /entities?type=...&q=...`, every page of it) - a light added to the room is in the
 group from then on, with no change to the rule.
 
 ```json
@@ -790,6 +790,8 @@ corCep without it - and without corNgsild, corJsonld and corHash (137 KB of a 39
   `then`, `else`, `author`, `enabled`, `name`, `location` or `tenant` changed: the rules are read again. The read failing (the broker not answering, or an error): the rules
   running are kept, and the read is tried again - after 1 s, doubling to 30 s - till it works. At start: no rules
   till then.
+- The lists - the Rule entities, a group target's entities, the subscriptions swept at start - are read a page of
+  1000 at a time (`limit`, `offset`) till a page comes back short: every one, however many.
 - `urn:ngsi-ld:Subscription:corcep-<n>` - one per (entity or type, attribute, `where`) the rules watch, in each data
   tenant under the same id. A subscription
   stays as long as a rule needs it - a rule added or removed does not touch the others' subscriptions, so no
@@ -844,6 +846,7 @@ too (`test/funcTests/broker.sh up`), and makes its certificates, signing key, JW
 | `cep_pattern_partition` | a pattern on a type matches per entity |
 | `cep_pattern_left_out` | patterns that are not right, each with the reason |
 | `cep_target_group` | `type` + `q` sets the room's lights only; `toggle` on a group turns each light the other way |
+| `cep_paging` | past the broker's page of 1000: all 1203 Rule entities read, a group of 1100 lamps all set, a stale `corcep-*` after 1050 other subscriptions swept |
 | `cep_action_step` | `step` while held; `until` (the release) stops it; held on, it stops at `max`; `for` stops it |
 | `cep_rule_if` | `if` not holding: not fired, logged; holding: fired |
 | `cep_rule_if_groups` | `all` with an `any` inside: the `all` stopped at its first not holding, the `any` holding by either member; `all` + `any` in one object left out |

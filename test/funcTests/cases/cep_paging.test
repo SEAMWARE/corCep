@@ -1,0 +1,142 @@
+#
+# FILE            cep_paging.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The broker's lists beyond one page (1000): every Rule entity read, every entity of a group target acted on, every
+# old corcep-* subscription swept at start - not only the first 1000 of each.
+#
+--NAME--
+Lists beyond one page: 1201 rules, a group of 1100 lamps, a stale subscription after 1050 others
+
+--TAGS--
+cep rules target sweep paging
+
+--INIT--
+cepTestInit
+
+--RUN--
+# batchCreate <first> <count> <kind> - entities made with POST /entityOperations/create, 200 a request;
+# prints each status and how many requests had it
+batchCreate() {
+  local first="$1" count="$2" kind="$3" from
+  for ((from = first; from < first + count; from += 200)); do
+    local n=$(( (first + count - from) < 200 ? (first + count - from) : 200 ))
+    python3 -I -c '
+import json, sys
+first, n, kind, sw = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+if kind == "rule":
+    items = [{"id": "urn:ngsi-ld:Rule:filler-%04d" % i, "type": "Rule",
+              "when": {"type": "JsonProperty", "json": {"entity": sw, "attribute": "lowerPress"}},
+              "then": {"type": "JsonProperty", "json": [{"entity": "urn:ngsi-ld:Light:nowhere", "set": {"on": True}}]}}
+             for i in range(first, first + n)]
+else:
+    items = [{"id": "urn:ngsi-ld:Lamp:%04d" % i, "type": "Lamp", "on": {"type": "Property", "value": False}}
+             for i in range(first, first + n)]
+print(json.dumps(items))' "$from" "$n" "$kind" "$SW" > "$CEP_TEST_DIR/batch.json"
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "NGSILD-Tenant: $(cepTenant)" -H "Content-Type: application/json" \
+         --data-binary @"$CEP_TEST_DIR/batch.json" "http://$CEP_BROKER_HOST:$CEP_BROKER_PORT/ngsi-ld/v1/entityOperations/create"
+  done | sort | uniq -c | sed -E 's/^ *([0-9]+) /POST \/entityOperations\/create: \1 x /'
+}
+
+echo "01. 1050 subscriptions not corCep's, then a stale corcep-99 - the 1051st, past the first page"
+echo "============================================================================================="
+SW=urn:ngsi-ld:WallSwitch:hall
+for ((i = 0; i < 1050; i++)); do
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "NGSILD-Tenant: $(cepTenant)" -H "Content-Type: application/json" \
+       -d "{\"id\": \"urn:ngsi-ld:Subscription:other-$i\", \"type\": \"Subscription\", \"entities\": [{\"type\": \"Nothing\"}],
+            \"notification\": {\"endpoint\": {\"uri\": \"http://127.0.0.1:9/none\"}}}" \
+       "http://$CEP_BROKER_HOST:$CEP_BROKER_PORT/ngsi-ld/v1/subscriptions"
+done | sort | uniq -c | sed -E 's/^ *([0-9]+) /POST \/subscriptions: \1 x /'
+ngsildStatus POST /subscriptions "{\"id\": \"urn:ngsi-ld:Subscription:corcep-99\", \"type\": \"Subscription\", \"entities\": [{\"type\": \"Nothing\"}],
+  \"notification\": {\"endpoint\": {\"uri\": \"http://127.0.0.1:9/none\"}}}"
+echo
+echo
+
+
+echo "02. The switch, 1100 lamps, 'lamps' (every Lamp on) first, then 1201 fillers and 'last'"
+echo "======================================================================================="
+ngsildStatus POST /entities "{\"id\": \"$SW\", \"type\": \"WallSwitch\", \"upperPress\": {\"type\": \"Property\", \"value\": 0},
+  \"lowerPress\": {\"type\": \"Property\", \"value\": 0}, \"midPress\": {\"type\": \"Property\", \"value\": 0}}"
+batchCreate 0 1100 lamp
+ngsildStatus POST /entities "{\"id\": \"urn:ngsi-ld:Rule:lamps\", \"type\": \"Rule\",
+  \"when\": {\"type\": \"JsonProperty\", \"json\": {\"entity\": \"$SW\", \"attribute\": \"midPress\"}},
+  \"then\": {\"type\": \"JsonProperty\", \"json\": [{\"type\": \"Lamp\", \"set\": {\"on\": true}}]}}"
+batchCreate 0 1201 rule
+ngsildStatus POST /entities "{\"id\": \"urn:ngsi-ld:Rule:last\", \"type\": \"Rule\",
+  \"when\": {\"type\": \"JsonProperty\", \"json\": {\"entity\": \"$SW\", \"attribute\": \"upperPress\"}},
+  \"then\": {\"type\": \"JsonProperty\", \"json\": [{\"entity\": \"urn:ngsi-ld:Light:nowhere\", \"set\": {\"on\": true}}]}}"
+cepStart
+grep -o "[0-9]* rules\?, [0-9]* subscriptions\?$" "$CEP_TEST_DIR/corCep.log" | head -1
+echo
+echo
+
+
+echo "03. The stale corcep-99 swept at start"
+echo "======================================"
+ngsildStatus GET /subscriptions/urn:ngsi-ld:Subscription:corcep-99
+echo
+echo
+
+
+echo "04. upperPress - 'last', a rule past the first page, fires"
+echo "=========================================================="
+press $SW upperPress
+firedAwait last 1
+echo
+echo
+
+
+echo "05. midPress - every one of the 1100 lamps on, not only the first 1000"
+echo "======================================================================"
+press $SW midPress
+firedAwait lamps 1
+for ((i = 0; i < 300 * CEP_WAIT_FACTOR; i++)); do       # 1100 PATCHes, queued: wait for the last of them
+  on=$(curl -s -H "NGSILD-Tenant: $(cepTenant)" "http://$CEP_BROKER_HOST:$CEP_BROKER_PORT/ngsi-ld/v1/entities?type=Lamp&q=on==true&count=true&limit=0" -D - -o /dev/null |
+       tr -d '\r' | sed -n 's/^NGSILD-Results-Count: //Ip')
+  [ "$on" == "1100" ] && break
+  sleep 0.1
+done
+echo "lamps on: $on"
+echo
+echo
+
+
+
+--TEARDOWN--
+cepStop
+
+--EXPECT--
+01. 1050 subscriptions not corCep's, then a stale corcep-99 - the 1051st, past the first page
+=============================================================================================
+POST /subscriptions: 1050 x 201
+POST /subscriptions: 201
+
+
+02. The switch, 1100 lamps, 'lamps' (every Lamp on) first, then 1201 fillers and 'last'
+=======================================================================================
+POST /entities: 201
+POST /entityOperations/create: 6 x 201
+POST /entities: 201
+POST /entityOperations/create: 7 x 201
+POST /entities: 201
+1203 rules, 3 subscriptions
+
+
+03. The stale corcep-99 swept at start
+======================================
+GET /subscriptions/urn:ngsi-ld:Subscription:corcep-99: 404
+
+
+04. upperPress - 'last', a rule past the first page, fires
+==========================================================
+last: 1
+
+
+05. midPress - every one of the 1100 lamps on, not only the first 1000
+======================================================================
+lamps: 1
+lamps on: 1100
+
+
