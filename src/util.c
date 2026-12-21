@@ -101,6 +101,83 @@ bool nonexistentTenant(CepResponse* respP)
 
 // -----------------------------------------------------------------------------
 //
+// getAll - a GET of a list, every page of it: limit=1000 and offset till a page comes back short; respP->body the
+// one array of all the pages. A page failing, or the first not an array: false or that answer, as a single GET's
+// (the caller looks at the status). A broker that leaves offset out, the same page again and again: the pages stop
+// at the first one that starts as the one before it - never a loop without end.
+//
+bool getAll(CorAlloc* allocP, CepGetFn getFn, const char* path, const char* query, CepResponse* respP)
+{
+  CorNode*    allP   = NULL;
+  const char* firstP = NULL;                       // the id of the first item of the page before
+  int         offset = 0;
+  char        q[2048];
+
+  while (1)
+  {
+    int qLen = snprintf(q, sizeof(q), "%s%slimit=1000&offset=%d", (query != NULL) ? query : "", ((query != NULL) && (query[0] != 0)) ? "&" : "", offset);
+
+    if (qLen >= (int) sizeof(q))
+    {
+      respP->status = 0;
+      respP->body   = NULL;
+      respP->text   = NULL;
+      snprintf(respP->error, sizeof(respP->error), "the query too long (%d bytes)", qLen);
+      return false;
+    }
+
+    bool got = getFn(allocP, path, q, respP);
+
+    if ((got == false) || (respP->status != 200))
+      return got;                                  // the caller reads the status, as of a single GET
+    if ((respP->body == NULL) || (respP->body->type != CorArray))
+    {
+      if (allP == NULL)
+        return true;                               // the first page: the caller says what is wrong with it
+      respP->status = 0;                           // a later page: the list is not whole
+      snprintf(respP->error, sizeof(respP->error), "page at offset %d is not an array", offset);
+      return false;
+    }
+
+    CorNode*    pageP = respP->body;
+    int         items = 0;
+    CorNode*    idP   = (pageP->value.head != NULL) ? corTreeLookup(pageP->value.head, "id") : NULL;
+    const char* id    = ((idP != NULL) && (idP->type == CorString)) ? idP->value.s : NULL;
+
+    for (CorNode* nP = pageP->value.head; nP != NULL; nP = nP->next)
+      ++items;
+
+    if ((allP != NULL) && (id != NULL) && (firstP != NULL) && (strcmp(id, firstP) == 0))
+      break;                                       // offset left out: this page again
+
+    if (allP == NULL)
+      allP = pageP;
+    else if (pageP->value.head != NULL)            // the page's items after the ones before
+    {
+      if (allP->value.head == NULL)
+        allP->value.head = pageP->value.head;
+      else
+        allP->value.tail->next = pageP->value.head;
+      allP->value.tail = pageP->value.tail;
+    }
+
+    if (items < 1000)
+      break;
+
+    firstP  = id;
+    offset += 1000;
+  }
+
+  respP->status = 200;
+  respP->body   = allP;
+  respP->text   = NULL;                            // the last page's text alone - not the list's
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // logLine - stderr, a timestamp first; or the host's log (cepLogHook - the plugin: coraine's)
 //
 void logLine(const char* fmt, ...)

@@ -107,6 +107,8 @@ extern void  senderDelete(const char* ruleId, int action, const char* entity, co
 extern int   senderDrain(long long ms);                                                          // at a stop; still waiting
 extern char* urlEncode(CorAlloc* allocP, const char* s);
 extern bool  nonexistentTenant(CepResponse* respP);
+typedef bool (*CepGetFn)(CorAlloc* allocP, const char* path, const char* query, CepResponse* respP);   // a transport's get
+extern bool  getAll(CorAlloc* allocP, CepGetFn getFn, const char* path, const char* query, CepResponse* respP);    // every page
 
 
 
