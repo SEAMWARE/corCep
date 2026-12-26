@@ -160,6 +160,8 @@ automations and Node-RED flows (product formats). None is widely adopted for CEP
   the last events, absent a deadline; `within` is checked when an event comes, and the deadlines (absent, a
   superseded fire waiting) are found by a scan on each turn of the loop - the loop sleeps until the next one.
   A scan is enough for hundreds of rules; the timer wheel waits for a measurement that says otherwise.
+  An event's time is its arrival at corCep (stamped as it is queued), not when the engine gets to it: while events
+  wait, the deadlines run only up to the first one's arrival. The notification's own times are not used.
 - **Windows** keep running aggregates (sum, count, min/max by a monotonic deque) - not every value.
   Built in P2.4: a ring of (time, value) for sum / avg / count, the deque for min / max, at most 10000 values per
   window and partition (the oldest dropped, counted: `droppedValues`). Fires on the EDGE - when the bounds start to

@@ -5,9 +5,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The deadline starts when the rule is read (no motion at all is an absence too) and each motion moves it on.
+# 3 s, the motions 0.5 s apart: a motion that comes late on a loaded machine (seen: 0.6 to 1 s, a CI runner) is no absence.
 #
 --NAME--
-absent for 1 s: fires when no event has come for 1 s - from the start too; each event moves the deadline; once per absence
+absent for 3 s: fires when no event has come for 3 s - from the start too; each event moves the deadline; once per absence
 
 --TAGS--
 cep pattern absent
@@ -16,13 +17,13 @@ cep pattern absent
 cepTestInit
 
 --RUN--
-echo "01. A motion sensor, the light, a rule on 'no motion for 1 s', corCep started"
+echo "01. A motion sensor, the light, a rule on 'no motion for 3 s', corCep started"
 echo "============================================================================"
 MS=urn:ngsi-ld:MotionSensor:corridor-2
 ngsildStatus POST /entities "{\"id\": \"$MS\", \"type\": \"MotionSensor\", \"motion\": {\"type\": \"Property\", \"value\": 0}}"
 ngsildStatus POST /entities '{"id": "urn:ngsi-ld:Light:corridor-2", "type": "Light", "on": {"type": "Property", "value": true}}'
 ngsildStatus POST /entities "{\"id\": \"urn:ngsi-ld:Rule:quiet\", \"type\": \"Rule\",
-  \"when\": {\"type\": \"JsonProperty\", \"json\": {\"events\": [{\"event\": \"motion\", \"entity\": \"$MS\", \"attribute\": \"motion\"}], \"pattern\": {\"absent\": \"motion\", \"for\": \"PT1S\"}}},
+  \"when\": {\"type\": \"JsonProperty\", \"json\": {\"events\": [{\"event\": \"motion\", \"entity\": \"$MS\", \"attribute\": \"motion\"}], \"pattern\": {\"absent\": \"motion\", \"for\": \"PT3S\"}}},
   \"then\": {\"type\": \"JsonProperty\", \"json\": [{\"entity\": \"urn:ngsi-ld:Light:corridor-2\", \"set\": {\"on\": false}}]}}"
 cepStart
 subsAwait 1
@@ -30,27 +31,27 @@ echo
 echo
 
 
-echo "02. No motion since the start - fires after 1 s, the light off"
+echo "02. No motion since the start - fires after 3 s, the light off"
 echo "=============================================================="
-firedAwait quiet 1 3
+firedAwait quiet 1 6
 cepAwaitLog "quiet fired"
 entityKv urn:ngsi-ld:Light:corridor-2
 echo
 echo
 
 
-echo "03. Motion every 0.4 s for 2 s - no absence; then quiet - fires again"
+echo "03. Motion every 0.5 s for 4 s - no absence; then quiet - fires again"
 echo "====================================================================="
-for i in 1 2 3 4 5; do press $MS motion; sleep 0.4; done
+for i in 1 2 3 4 5 6 7 8; do press $MS motion; sleep 0.5; done
 echo "quiet: $(firedCount quiet)"
-firedAwait quiet 2 3
+firedAwait quiet 2 6
 echo
 echo
 
 
-echo "04. Nothing more - once per absence: still 2 after 2 s"
-echo "======================================================"
-sleep 2
+echo "04. Nothing more - once per absence: still 2 after 3.5 s"
+echo "========================================================"
+sleep 3.5
 echo "quiet: $(firedCount quiet)"
 echo
 echo
@@ -61,28 +62,28 @@ echo
 cepStop
 
 --EXPECT--
-01. A motion sensor, the light, a rule on 'no motion for 1 s', corCep started
+01. A motion sensor, the light, a rule on 'no motion for 3 s', corCep started
 ============================================================================
 POST /entities: 201
 POST /entities: 201
 POST /entities: 201
 
 
-02. No motion since the start - fires after 1 s, the light off
+02. No motion since the start - fires after 3 s, the light off
 ==============================================================
 quiet: 1
 rule urn:ngsi-ld:Rule:quiet fired (urn:ngsi-ld:MotionSensor:corridor-2)
 {"id": "urn:ngsi-ld:Light:corridor-2", "on": false, "type": "Light"}
 
 
-03. Motion every 0.4 s for 2 s - no absence; then quiet - fires again
+03. Motion every 0.5 s for 4 s - no absence; then quiet - fires again
 =====================================================================
 quiet: 1
 quiet: 2
 
 
-04. Nothing more - once per absence: still 2 after 2 s
-======================================================
+04. Nothing more - once per absence: still 2 after 3.5 s
+========================================================
 quiet: 2
 
 
