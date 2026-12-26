@@ -46,6 +46,7 @@ typedef struct Item
   char*         body;                            // NUL-terminated, malloc'd
   int           bodyLen;
   bool          event;                           // a notification of an event subscription - the bounded kind
+  long long     at;                              // nowMs() when it came: the event's time, however late the engine gets to it
 } Item;
 
 static pthread_mutex_t  queueMutex = PTHREAD_MUTEX_INITIALIZER;
@@ -56,6 +57,7 @@ static int              queueEvents = 0;         // event notifications waiting
 static long long        queueBytes  = 0;         // their bodies' bytes
 static bool             rulesQueued = false;     // a "rules" item waiting - one is enough
 static long long        dropped     = 0;         // event notifications dropped since the queue filled up
+static long long        workAt      = 0;         // the time of the engine's work at hand: the item's arrival, or the timers' (queueNow)
 
 int queueMax = 10000;                            // --queue-max: event notifications waiting, at most
 
@@ -219,6 +221,7 @@ void engineQueue(const char* which, const char* body, int bodyLen)
     }
   }
 
+  iP->at = nowMs();                              // under the lock: the queue is in time order, and queueNow never ahead of it
   if (queueTail == NULL)
     queueHead = iP;
   else
@@ -241,6 +244,23 @@ void engineQueue(const char* which, const char* body, int bodyLen)
     free(xP->body);
     free(xP);
   }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// queueNow - the time the timers may run to: now - or, items waiting, the arrival of the first. The engine may get to
+// an event late (a slow answer from the broker): a deadline after its arrival waits for it - the event may move or
+// clear it.
+//
+static long long queueNow(void)
+{
+  pthread_mutex_lock(&queueMutex);
+  long long now = (queueHead != NULL) ? queueHead->at : nowMs();
+  pthread_mutex_unlock(&queueMutex);
+
+  return now;
 }
 
 
@@ -563,7 +583,7 @@ static bool stepperStart(CorAlloc* allocP, CepRule* ruleP, CepAction* aP, const 
     ++sP->n;
   }
 
-  long long now = nowMs();
+  long long now = workAt;                        // the event's time: its 'until', if waiting already, comes after the first step
 
   sP->ruleId    = strdup(ruleP->id);
   sP->tenant    = strdup(tenantNow());
@@ -1220,7 +1240,7 @@ static void eventHandle(CorAlloc* allocP, int sub, const char* tenant, char* bod
       }
     }
 
-    patternsEvent(patterns, rules, n, idP->value.s, number ? &v : NULL, nowMs(), fireCb, allocP);
+    patternsEvent(patterns, rules, n, idP->value.s, number ? &v : NULL, workAt, fireCb, allocP);
     stateDirty = true;
   }
 }
@@ -1703,21 +1723,24 @@ void engineRun(void)
         cepTransport->watchesApply(rules);
     }
 
+    workAt = queueNow();                         // items waiting: the deadlines up to the first one's arrival only
+
     long long next = 0;
     for (int ix = 0; ix < tenants; ix++)          // each tenant's deadlines, in it
     {
       tenantEnter(tenantV[ix].name);
-      long long at = patternsTimers(patterns, rules, now, fireCb, &alloc);
+      long long at = patternsTimers(patterns, rules, workAt, fireCb, &alloc);
       if ((at != 0) && ((next == 0) || (at < next)))
         next = at;
     }
 
-    long long step = steppersRun(&alloc, nowMs());
+    long long step = steppersRun(&alloc, workAt);
 
     if ((step != 0) && ((next == 0) || (step < next)))
       next = step;
     if ((reloadAt != 0) && ((next == 0) || (reloadAt < next)))
       next = reloadAt;
+    now = nowMs();
     long long wait = ((next != 0) && (next - now < 1000)) ? next - now : 1000;
 
     if (stateDirty && (stateFile != NULL) && (nowMs() - savedAt >= 1000))
@@ -1734,6 +1757,8 @@ void engineRun(void)
 
     if (iP == NULL)                              // a tick, or a deadline
       continue;
+
+    workAt = iP->at;
 
     if (strcmp(iP->which, "rules") == 0)
       rulesReload();

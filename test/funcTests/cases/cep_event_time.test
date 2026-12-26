@@ -1,0 +1,117 @@
+#
+# FILE            cep_event_time.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# An event's time is its arrival, also when the engine gets to it late. The engine is held by a slow broker: rule
+# 'hold' has an 'if', the broker's GETs answer 6 s late (ftFlakyBroker.py) - the events that come meanwhile wait.
+# The times leave about 2 s for a request that comes late on a loaded machine.
+#
+--NAME--
+event time: the engine held for 6 s - an event that came before a deadline moves it, two presses 3 s apart are not within 2 s, a release stops the step
+
+--TAGS--
+cep pattern absent seq step
+
+--INIT--
+cepTestInit
+
+--RUN--
+FAIL="$CEP_TEST_DIR/fail"
+PPORT=$((CEP_PORT + 5))
+flakyBrokerStart $PPORT "$FAIL" "$CEP_TEST_DIR/patches.log"
+MS=urn:ngsi-ld:MotionSensor:corridor-3
+SW=urn:ngsi-ld:WallSwitch:corridor-3
+B=urn:ngsi-ld:Button:corridor-3
+L=urn:ngsi-ld:Light:corridor-3
+
+
+echo "01. 'quiet' (no motion for 8 s), 'double' (two presses within 2 s), 'dim' (+10 every 4 s, until released), 'hold' (an 'if' - a GET)"
+echo "==================================================================================================================================="
+ngsildStatus POST /entities "{\"id\": \"$MS\", \"type\": \"MotionSensor\", \"motion\": {\"type\": \"Property\", \"value\": 0}}"
+ngsildStatus POST /entities "{\"id\": \"$SW\", \"type\": \"WallSwitch\", \"press\": {\"type\": \"Property\", \"value\": 0},
+  \"down\": {\"type\": \"Property\", \"value\": 0}, \"up\": {\"type\": \"Property\", \"value\": 0}}"
+ngsildStatus POST /entities "{\"id\": \"$B\", \"type\": \"Button\", \"push\": {\"type\": \"Property\", \"value\": 0}}"
+ngsildStatus POST /entities "{\"id\": \"$L\", \"type\": \"Light\", \"on\": {\"type\": \"Property\", \"value\": true}, \"level\": {\"type\": \"Property\", \"value\": 0}}"
+rule() { ngsildStatus POST /entities "{\"id\": \"urn:ngsi-ld:Rule:$1\", \"type\": \"Rule\", \"when\": {\"type\": \"JsonProperty\", \"json\": $2},
+  \"then\": {\"type\": \"JsonProperty\", \"json\": [{\"entity\": \"$L\", \"set\": {\"on\": false}}]}}"; }
+rule quiet  "{\"events\": [{\"event\": \"motion\", \"entity\": \"$MS\", \"attribute\": \"motion\"}], \"pattern\": {\"absent\": \"motion\", \"for\": \"PT8S\"}}"
+rule double "{\"events\": [{\"event\": \"press\", \"entity\": \"$SW\", \"attribute\": \"press\"}], \"pattern\": {\"seq\": [\"press\", \"press\"], \"within\": \"PT2S\"}}"
+rule hold   "{\"entity\": \"$B\", \"attribute\": \"push\", \"if\": {\"entity\": \"$L\", \"q\": \"on==true\"}}"
+ngsildStatus POST /entities "{\"id\": \"urn:ngsi-ld:Rule:dim\", \"type\": \"Rule\",
+  \"when\": {\"type\": \"JsonProperty\", \"json\": {\"events\": [{\"event\": \"down\", \"entity\": \"$SW\", \"attribute\": \"down\"}, {\"event\": \"up\", \"entity\": \"$SW\", \"attribute\": \"up\"}], \"pattern\": \"down\"}},
+  \"then\": {\"type\": \"JsonProperty\", \"json\": [{\"entity\": \"$L\", \"step\": {\"attribute\": \"level\", \"by\": 10, \"every\": \"PT4S\"}, \"until\": \"up\"}]}}"
+CEP_BROKER_URL="http://127.0.0.1:$PPORT" cepStart --stats-interval 0
+subsAwait 5
+echo
+echo
+
+
+echo "02. Motion, dim held; then the engine held for 6 s, over the deadlines; meanwhile released, a press, motion, 3 s, a press"
+echo "========================================================================================================================="
+press $MS motion
+sleep 3
+press $SW down
+sleep 1
+echo "GET 6000" > "$FAIL"
+press $B push
+sleep 0.3
+press $SW up
+press $SW press
+press $MS motion
+sleep 3
+press $SW press
+rm -f "$FAIL"
+firedAwait hold 1 9
+sleep 0.4
+echo "quiet: $(firedCount quiet) - the motion came before the deadline"
+echo "double: $(firedCount double) - 3 s apart"
+echo "level: $(entityKv $L | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["level"])') - one step, released before the second"
+echo
+echo
+
+
+echo "03. No more motion - 'quiet' fires, once; two presses at once - 'double' fires"
+echo "=============================================================================="
+firedAwait quiet 1 9
+press $SW press
+press $SW press
+firedAwait double 1 3
+echo "quiet: $(firedCount quiet)"
+echo
+echo
+
+
+--TEARDOWN--
+cepStop
+cepPidStop "$CEP_TEST_DIR/proxy.pid"
+
+--EXPECT--
+01. 'quiet' (no motion for 8 s), 'double' (two presses within 2 s), 'dim' (+10 every 4 s, until released), 'hold' (an 'if' - a GET)
+===================================================================================================================================
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+
+
+02. Motion, dim held; then the engine held for 6 s, over the deadlines; meanwhile released, a press, motion, 3 s, a press
+=========================================================================================================================
+hold: 1
+quiet: 0 - the motion came before the deadline
+double: 0 - 3 s apart
+level: 10 - one step, released before the second
+
+
+03. No more motion - 'quiet' fires, once; two presses at once - 'double' fires
+==============================================================================
+quiet: 1
+double: 1
+quiet: 1
+
+

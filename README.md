@@ -665,6 +665,10 @@ Every notification is answered 204, dropped or not. An error would be worse: aft
 broker skips the subscription's notifications for its endpoint's cooldown (§ 5.2.15 - coraine: 30 s by default),
 every event of it lost, not only the burst's.
 
+An event that waited keeps its time: its arrival at corCep, not when the engine gets to it. Two presses 3 s apart are
+not `within` 2 s because the engine was busy meanwhile, and an `absent` deadline or a `step` waits for the events that
+came before it. The test `cep_event_time` runs it.
+
 A rule reload and an action's failure report are never dropped; a reload already waiting is not queued twice.
 
 The test `cep_queue_bound` runs it: `--queue-max 3`, the broker's GETs made slow, 12 presses at once.
@@ -840,7 +844,8 @@ too (`test/funcTests/broker.sh up`), and makes its certificates, signing key, JW
 | `cep_pattern_seq` | a double press within 1 s fires; 1.6 s apart does not, and the second press starts a new match |
 | `cep_pattern_supersedes` | a double press fires only the double-press rule; a single press fires the other 1 s late |
 | `cep_pattern_repeat` | the 3rd press within 2 s fires; the presses a match used are not used again |
-| `cep_pattern_absent` | no event for 1 s fires - from the start too; each event moves the deadline; once per absence |
+| `cep_event_time` | the engine held for 6 s by a slow broker: a motion that came before the `absent` deadline moves it; two presses 3 s apart are not `within` 2 s; a release that waited stops the step |
+| `cep_pattern_absent` | no event for 3 s fires - from the start too; each event moves the deadline; once per absence |
 | `cep_pattern_absent_after` | `absent ... after`: started by `still`, cleared by `moving`, again from a second `still`; not at the start; over a restart |
 | `cep_pattern_all` | two events in either order within 2 s |
 | `cep_pattern_partition` | a pattern on a type matches per entity |
