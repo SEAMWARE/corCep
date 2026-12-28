@@ -299,7 +299,7 @@ static int cepNotify(const char* url, const char* payload, const char* info, boo
   char prefix[96];
   int  prefixLen = snprintf(prefix, sizeof(prefix), "inproc://cep/notify/%s/", cep.secret);
 
-  if ((strncmp(url, prefix, prefixLen) != 0) || (url[prefixLen] == 0) || (strlen(&url[prefixLen]) >= 32))
+  if ((strncmp(url, prefix, prefixLen) != 0) || (url[prefixLen] == 0) || (strlen(&url[prefixLen]) >= 128))
     return BRIDGE_BAD_INPUT;                     // not corCep's - another inproc:// consumer, or an old secret
 
   const char* which = &url[prefixLen];
