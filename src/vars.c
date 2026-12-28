@@ -141,10 +141,25 @@ void varsNote(CepVars* vP, const char* ruleId, const char* key, const char* even
     vP->list = lP;
   }
 
-  free(lP->entity);
-  free(lP->value);
-  lP->entity = strdup(entity);
-  lP->value  = strdup(valueJson);
+  char* newEntity = strdup(entity);
+  char* newValue  = strdup(valueJson);
+
+  if ((newEntity == NULL) || (newValue == NULL))   // both or neither: the event before stays the latest
+  {
+    if (newEntity != NULL) free(newEntity);
+    if (newValue  != NULL) free(newValue);
+    if (lP->value == NULL)                       // the first one: a record always has both
+    {
+      vP->list = lP->next;
+      lastFree(lP);
+    }
+    return;
+  }
+
+  if (lP->entity != NULL) free(lP->entity);
+  if (lP->value  != NULL) free(lP->value);
+  lP->entity = newEntity;
+  lP->value  = newValue;
 }
 
 
@@ -354,16 +369,25 @@ static const char* varValue(VarCtx* cP, const char* name, int len, char* why, in
 
 // -----------------------------------------------------------------------------
 //
-// unquoted - a JSON value's text as written into a string: a string without its quotes (and its escapes as they
-// are - an id or a q has none that pass the checks); others as they are
+// unquoted - a JSON value's text as written into a string: a string without its quotes - unescape: and with its
+// escapes resolved; else they stay (an id or a q has none that pass the checks). Others as they are
 //
-static const char* unquoted(CorAlloc* allocP, const char* json, bool* stringP)
+static const char* unquoted(CorAlloc* allocP, const char* json, bool unescape, bool* stringP)
 {
   int len = strlen(json);
 
   *stringP = (len >= 2) && (json[0] == '"') && (json[len - 1] == '"');
   if (*stringP == false)
     return json;
+
+  if (unescape && (strchr(json, '\\') != NULL))
+  {
+    CorJson j;
+    corJsonCreate(&j, allocP);
+    CorNode* nodeP = corJsonParse(&j, corAllocStrdup(allocP, json));   // the parse works in place
+    if ((nodeP != NULL) && (nodeP->type == CorString))
+      return nodeP->value.s;
+  }
 
   char* s = corAlloc(allocP, len - 1);
   memcpy(s, &json[1], len - 2);
@@ -432,7 +456,7 @@ static char* textSubst(VarCtx* cP, const char* s, VarUse use, char* why, int why
       return NULL;
 
     bool        isString;
-    const char* text = unquoted(cP->allocP, json, &isString);
+    const char* text = unquoted(cP->allocP, json, use == VarUseText, &isString);
 
     if (use == VarUseId)
     {
