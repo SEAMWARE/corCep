@@ -41,6 +41,8 @@ static Sub*  subV   = NULL;
 static int   subN   = 0;
 static int   subMax = 0;
 static int   nextNo = 0;
+static bool* sweptV = NULL;                      // the data tenants swept (tenantV's order): an earlier run's subscriptions removed
+static int   swept  = 0;
 
 
 
@@ -50,10 +52,9 @@ static int   nextNo = 0;
 //
 static void subDelete(CorAlloc* allocP, const char* id)
 {
-  char        path[512];
   CepResponse resp;
+  char*       path = strJoin(allocP, "/subscriptions/", urlEncode(allocP, id), NULL);
 
-  snprintf(path, sizeof(path), "/subscriptions/%s", urlEncode(allocP, id));
   if ((brokerRequest(allocP, CorVerbDelete, path, NULL, NULL, &resp) == false) || ((resp.status != 204) && (resp.status != 404)))
     logLine("DELETE subscription %s: %s", id, (resp.status != 0) ? ((resp.text != NULL) ? resp.text : "no body") : resp.error);
 }
@@ -227,12 +228,11 @@ bool subsInit(void)
 //
 static int subRenew(CorAlloc* allocP, const char* id)
 {
-  char        path[512];
   CorNode*    bodyP = corTreeObject(allocP, NULL);
+  char*       path  = strJoin(allocP, "/subscriptions/", urlEncode(allocP, id), NULL);
   CepResponse resp;
 
   corTreeChildAdd(bodyP, corTreeBoolean(allocP, "isActive", true));
-  snprintf(path, sizeof(path), "/subscriptions/%s", urlEncode(allocP, id));
 
   if (brokerRequest(allocP, CorVerbPatch, path, NULL, bodyP, &resp) == false)
   {
@@ -366,8 +366,6 @@ static bool subInTenants(CorAlloc* allocP, Sub* sP, CepWatch* wP)
 //
 bool subsApply(CepRules* rulesP)
 {
-  static bool* sweptV = NULL;
-  static int   swept  = 0;
   CorAlloc     alloc;
   bool         ok = true;
 
@@ -504,6 +502,10 @@ void subsFree(void)
     free(subV[ix].inV);
   }
   free(subV);
+  if (sweptV != NULL)
+    free(sweptV);
+  sweptV = NULL;
+  swept  = 0;
   subV   = NULL;
   subN   = 0;
   subMax = 0;
