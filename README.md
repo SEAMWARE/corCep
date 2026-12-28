@@ -799,7 +799,8 @@ corCep without it - and without corNgsild, corJsonld and corHash (137 KB of a 39
 - `urn:ngsi-ld:Subscription:corcep-<n>` - one per (entity or type, attribute, `where`) the rules watch, in each data
   tenant under the same id. A subscription
   stays as long as a rule needs it - a rule added or removed does not touch the others' subscriptions, so no
-  event is lost while the rules are read again.
+  event is lost while the rules are read again. One the broker does not make now (no answer, 408, 429, 5xx) is
+  asked for again - after 1 s, doubling to 30 s; one it refuses (another 4xx - a `where` that is no q) is not.
 - At start, the `corcep-*` subscriptions of an earlier run are deleted - in the rules tenant, and in each data
   tenant when it is first seen.
 - The notifications come to `<notify-url>/notify/<secret>/<n>` from the default tenant, `.../<n>/<tenant>` from

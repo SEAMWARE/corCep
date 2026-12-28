@@ -62,12 +62,12 @@ static void subDelete(CorAlloc* allocP, const char* id)
 
 // -----------------------------------------------------------------------------
 //
-// subCreate - entities [{ id | type }], watchedAttributes [attribute], q, keyValues
+// subCreate - entities [{ id | type }], watchedAttributes [attribute], q, keyValues. The answer's status, 0: none
 //
 // The Rule subscription (attribute NULL) watches what makes a rule - not the statistics corCep writes to it
 // (fired, firedAt, lastError): a write of those must not read the rules again.
 //
-static bool subCreate(CorAlloc* allocP, const char* id, const char* entity, const char* type, const char* attribute, const char* q, const char* which)
+static int subCreate(CorAlloc* allocP, const char* id, const char* entity, const char* type, const char* attribute, const char* q, const char* which)
 {
   CorNode* subP      = corTreeObject(allocP, NULL);
   CorNode* entitiesP = corTreeArray(allocP, "entities");
@@ -136,10 +136,10 @@ static bool subCreate(CorAlloc* allocP, const char* id, const char* entity, cons
   if ((brokerRequest(allocP, CorVerbPost, "/subscriptions", NULL, subP, &resp) == false) || (resp.status != 201))
   {
     logLine("POST subscription %s (%s): %s", id, description, (resp.status != 0) ? ((resp.text != NULL) ? resp.text : "no body") : resp.error);
-    return false;
+    return resp.status;
   }
 
-  return true;
+  return 201;
 }
 
 
@@ -164,9 +164,9 @@ static const char* inTenant(const char* tenant)
 // -----------------------------------------------------------------------------
 //
 // sweep - the subscriptions of an earlier run removed from the tenant at work (their notifications would go to an
-// old secret); keepRules: not the Rule subscription (--tenant: the rules and the data in one tenant)
+// old secret). false: they could not be read; *laterP: but may be later
 //
-static bool sweep(CorAlloc* allocP, bool keepRules)
+static bool sweep(CorAlloc* allocP, bool* laterP)
 {
   CepResponse resp;
   bool        got = getAll(allocP, transportHttp.get, "/subscriptions", NULL, &resp);
@@ -177,6 +177,7 @@ static bool sweep(CorAlloc* allocP, bool keepRules)
   if ((got == false) || (resp.status != 200))
   {
     logLine("GET /subscriptions%s: %s", inTenant(cepTenantNow), (resp.status != 0) ? ((resp.text != NULL) ? resp.text : "no body") : resp.error);
+    *laterP = retriable(got, resp.status);
     return false;
   }
 
@@ -187,8 +188,6 @@ static bool sweep(CorAlloc* allocP, bool keepRules)
       CorNode* idP = corTreeLookup(sP, "id");
 
       if ((idP == NULL) || (idP->type != CorString) || (strncmp(idP->value.s, CEP_SUB_PREFIX, sizeof(CEP_SUB_PREFIX) - 1) != 0))
-        continue;
-      if (keepRules && (strcmp(idP->value.s, CEP_SUB_RULES) == 0))
         continue;
       subDelete(allocP, idP->value.s);
     }
@@ -206,11 +205,12 @@ static bool sweep(CorAlloc* allocP, bool keepRules)
 bool subsInit(void)
 {
   CorAlloc alloc;
+  bool     later;
 
   corAllocBufferInit(&alloc, NULL, 0, 64 * 1024, NULL, "corCep subsInit");
 
   const char* before = tenantUse(cep.rulesTenant);
-  bool        ok     = sweep(&alloc, false) && subCreate(&alloc, CEP_SUB_RULES, NULL, "Rule", NULL, NULL, "rules");
+  bool        ok     = sweep(&alloc, &later) && (subCreate(&alloc, CEP_SUB_RULES, NULL, "Rule", NULL, NULL, "rules") == 201);
   tenantUse(before);
 
   corAllocBufferReset(&alloc, false);
@@ -309,7 +309,8 @@ static char* watchKey(CorAlloc* allocP, CepWatch* wP)
 
 // -----------------------------------------------------------------------------
 //
-// subInTenants - a watch's subscription made in each data tenant it is not in yet; false: one failed
+// subInTenants - a watch's subscription made in each data tenant it is not in yet; false: one failed, and may be made
+// later
 //
 static bool subInTenants(CorAlloc* allocP, Sub* sP, CepWatch* wP)
 {
@@ -342,9 +343,11 @@ static bool subInTenants(CorAlloc* allocP, Sub* sP, CepWatch* wP)
       snprintf(which, sizeof(which), "%d/%s", sP->no, name);
 
     tenantUse(name);
-    if (subCreate(allocP, id, wP->entity, wP->type, wP->attribute, wP->q, which) == true)
+    int status = subCreate(allocP, id, wP->entity, wP->type, wP->attribute, wP->q, which);
+
+    if (status == 201)
       sP->inV[tx] = true;
-    else
+    else if (retriable(status != 0, status))
       ok = false;
   }
   tenantUse(NULL);
@@ -358,7 +361,8 @@ static bool subInTenants(CorAlloc* allocP, Sub* sP, CepWatch* wP)
 //
 // subsApply - every watch of the generation gets its subscription in every data tenant: the one it had, or a new
 // one; the subscriptions no watch has any more are deleted - after, so no event is lost in between. A tenant seen
-// for the first time is swept first - an earlier run's subscriptions in it removed.
+// for the first time is swept first - an earlier run's subscriptions in it removed. false: a tenant not swept, or a
+// subscription not made, that may be later - to be called again.
 //
 bool subsApply(CepRules* rulesP)
 {
@@ -387,9 +391,20 @@ bool subsApply(CepRules* rulesP)
 
     tenantUse(tenantV[tx].name);
     if (cep.single)                              // the rules tenant itself: subsInit swept it
+    {
       sweptV[tx] = true;
-    else
-      sweptV[tx] = sweep(&alloc, false);         // 0.1's Rule subscription too: the rules are in the rules tenant now
+      continue;
+    }
+
+    bool later = false;
+    sweptV[tx] = sweep(&alloc, &later);          // 0.1's Rule subscription too: the rules are in the rules tenant now
+    if (later)
+      ok = false;
+    for (int ix = 0; sweptV[tx] && (ix < subN); ix++)   // swept late: the ones made in it since the start went too
+    {
+      if (tx < subV[ix].inN)
+        subV[ix].inV[tx] = false;
+    }
   }
   tenantUse(NULL);
 

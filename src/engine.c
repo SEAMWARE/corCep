@@ -1488,6 +1488,28 @@ static void tenantsAdopt(void)                   // every data tenant's state on
   }
 }
 
+//
+// reloadLater - what the broker did not do now is tried again: in 1 s, 2 s, ... 30 s
+//
+static void reloadLater(void)
+{
+  reloadAfterMs = (reloadAfterMs == 0) ? 1000 : (reloadAfterMs * 2 > 30000) ? 30000 : reloadAfterMs * 2;
+  reloadAt      = nowMs() + reloadAfterMs;
+}
+
+//
+// watchesApply - the watches' events asked for; not all of them now: again later, with the rules read again
+//
+static bool watchesApply(CepRules* rulesP)
+{
+  if (cepTransport->watchesApply(rulesP) == true)
+    return true;
+
+  reloadLater();
+  logLine("not every subscription made - again in %lld s", reloadAfterMs / 1000);
+  return false;
+}
+
 static void rulesReload(void)
 {
   CepRules* newP = rulesLoad();
@@ -1496,8 +1518,7 @@ static void rulesReload(void)
 
   if (newP == NULL)                              // the broker did not answer, or answered an error (rulesLoad logs it)
   {
-    reloadAfterMs = (reloadAfterMs == 0) ? 1000 : (reloadAfterMs * 2 > 30000) ? 30000 : reloadAfterMs * 2;
-    reloadAt      = nowMs() + reloadAfterMs;
+    reloadLater();
 
     if (rules == NULL)                           // the first read: no rules till one works - never a NULL generation
     {
@@ -1517,10 +1538,9 @@ static void rulesReload(void)
     return;
   }
 
-  reloadAt      = 0;
-  reloadAfterMs = 0;
-
-  cepTransport->watchesApply(newP);
+  reloadAt = 0;
+  if (watchesApply(newP) == true)
+    reloadAfterMs = 0;
   rulesFree(rules);
   rules = newP;
   tenantsAdopt();
@@ -1714,7 +1734,7 @@ void engineRun(void)
     {
       refreshedAt = now;
       if (tenantsRefresh(rules, now) > 0)
-        cepTransport->watchesApply(rules);
+        watchesApply(rules);
     }
 
     workAt = queueNow();                         // items waiting: the deadlines up to the first one's arrival only

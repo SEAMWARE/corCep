@@ -105,6 +105,7 @@ extern void  senderPatch(const char* ruleId, int action, const char* entity, con
 extern void  senderCreate(const char* ruleId, int action, const char* entity, const char* body, const char* author);  // POST /entities
 extern void  senderDelete(const char* ruleId, int action, const char* entity, const char* author);                    // DELETE /entities/<id>
 extern int   senderDrain(long long ms);                                                          // at a stop; still waiting
+extern bool  retriable(bool answered, int status);                                               // an answer worth trying again
 extern char* urlEncode(CorAlloc* allocP, const char* s);
 extern char* strJoin(CorAlloc* allocP, ...) __attribute__((sentinel));                          // strings one after the other, the last argument NULL
 extern bool  nonexistentTenant(CepResponse* respP);
@@ -297,7 +298,7 @@ extern void      rulesFree(CepRules* rulesP);
 extern int  statsInterval;                                    // seconds between two writes of a rule's statistics
 extern int  renewInterval;                                    // seconds between two renewals of the subscriptions (0: never)
 extern bool subsInit(void);                                   // stale ones removed, the Rule subscription made
-extern bool subsApply(CepRules* rulesP);                      // one per watch, the old ones replaced
+extern bool subsApply(CepRules* rulesP);                      // one per watch, the old ones replaced; false: one not made that may be later
 extern void subsFree(void);                                   // cep.so's close: the table freed
 extern bool subsRenew(void);                                  // all renewed (their owner); true: one was gone - read the rules again
 extern bool listenerStart(void);                              // the notification server, its own thread

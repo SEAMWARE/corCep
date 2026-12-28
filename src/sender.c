@@ -246,7 +246,7 @@ void senderDelete(const char* ruleId, int action, const char* entity, const char
 //
 // retriable - an answer worth trying again: none at all, 408, 429, 5xx
 //
-static bool retriable(bool answered, int status)
+bool retriable(bool answered, int status)
 {
   return (answered == false) || (status == 408) || (status == 429) || (status >= 500);
 }
