@@ -242,8 +242,8 @@ bool stateSave(void)
     return false;
   }
 
-  char tmp[1024];
-  snprintf(tmp, sizeof(tmp), "%s.tmp", stateFile);
+  corAllocBufferInit(&alloc, NULL, 0, 4096, NULL, "corCep state write");
+  char* tmp = strJoin(&alloc, stateFile, ".tmp", NULL);
 
   int  fd   = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
   int  err  = (fd >= 0) ? 0 : errno;
@@ -277,6 +277,7 @@ bool stateSave(void)
     ok  = false;
   }
 
+  corAllocBufferReset(&alloc, false);
   free(out.buf);
 
   if ((ok == false) && (failing == false))

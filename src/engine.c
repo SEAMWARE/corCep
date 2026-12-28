@@ -1792,8 +1792,7 @@ void engineRun(void)
 
     if (stateDirty && (stateFile != NULL) && (nowMs() - savedAt >= 1000))
     {
-      stateSave();
-      stateDirty = false;
+      stateDirty = (stateSave() == false);         // not written: again in a second
       savedAt    = nowMs();
     }
 
