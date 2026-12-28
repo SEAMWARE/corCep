@@ -216,13 +216,12 @@ int tenantsRefresh(CepRules* rulesP, long long now)
   if (cep.tenants != NULL)                       // --tenants (or --tenant): fixed
   {
     char* list = strdup(cep.tenants);
-    char* save = NULL;
+    char* rest = list;
 
-    if ((list != NULL) && ((list[0] == ',') || (list[0] == 0)))
-      visitAdd("", &visit);                      // ",a" - a leading empty name: the default tenant; "": it alone
-    for (char* name = (list != NULL) ? strtok_r(list, ",", &save) : NULL; name != NULL; name = strtok_r(NULL, ",", &save))
-      visitAdd(name, &visit);
-    free(list);
+    for (char* name = strsep(&rest, ","); name != NULL; name = strsep(&rest, ","))
+      visitAdd(name, &visit);                    // an empty name - ",a", "a,,b", "a," - the default tenant; "": it alone
+    if (list != NULL)
+      free(list);
   }
   else if (tenantVisitHook != NULL)              // in coraine
     tenantVisitHook(visitAdd, &visit);
