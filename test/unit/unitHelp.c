@@ -127,7 +127,7 @@ static pthread_mutex_t logMutex = PTHREAD_MUTEX_INITIALIZER;
 static char            logText[256 * 1024];
 static int             logLen = 0;
 
-static void logTake(const char* line)
+void logTake(const char* line)
 {
   pthread_mutex_lock(&logMutex);
   int n = snprintf(&logText[logLen], sizeof(logText) - logLen, "%s\n", line);

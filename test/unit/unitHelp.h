@@ -22,6 +22,7 @@ extern CepRules*   rulesOf(const char* json);                           // rules
 extern const char* leftOutWhy;
 extern int         leftOuts;                                            // how many were left out by the last rulesOf
 extern void        logCatch(void);                                      // logLine's lines into logText from now on
+extern void        logTake(const char* line);                            // a line into it - the hook logCatch sets
 extern bool        logHas(const char* s);                               // ... one of them has <s>
 extern void        logClear(void);
 extern char*       tmpPath(const char* name);                           // a path in a directory made for the test, removed at its end
