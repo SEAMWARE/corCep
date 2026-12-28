@@ -291,7 +291,7 @@ time_t atNext(const CepRule* ruleP, time_t after)
   {
     struct tm tm;
 
-    for (int days = 0; days < 3; days++)
+    for (int days = 0; days < 4; days++)
     {
       localtime_r(&from, &tm);
       tm.tm_mday += days;
@@ -300,9 +300,9 @@ time_t atNext(const CepRule* ruleP, time_t after)
       tm.tm_sec   = ruleP->atSecond % 60;
       tm.tm_isdst = -1;
 
-      time_t at = mktime(&tm) + ruleP->offsetS;
-      if (at > after)
-        return at;
+      time_t t = mktime(&tm);
+      if ((tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec == ruleP->atSecond) && (t > from))   // another hour: one daylight saving skips
+        return t + ruleP->offsetS;
     }
     return 0;
   }
