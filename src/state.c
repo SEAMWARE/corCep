@@ -165,9 +165,9 @@ int stateLoadTenant(CepPatterns* psP, const char* tenant)
     n = 0;
 
   if (cep.single)
-    logLine("state: %s - %d rule%s' matches and deadlines, %d step%s read", stateFile, n, (n == 1) ? "" : "s", loadSteps, (loadSteps == 1) ? "" : "s");
+    logLine("state: %s - %d rule%s matches and deadlines, %d step%s read", stateFile, n, (n == 1) ? "'s" : "s'", loadSteps, (loadSteps == 1) ? "" : "s");
   else if (n > 0)
-    logLine("state: tenant %s - %d rule%s' matches and deadlines read", TENANT_TEXT(tenant), n, (n == 1) ? "" : "s");
+    logLine("state: tenant %s - %d rule%s matches and deadlines read", TENANT_TEXT(tenant), n, (n == 1) ? "'s" : "s'");
 
   return n;
 }

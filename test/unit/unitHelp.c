@@ -19,6 +19,8 @@
 #include "corJson/CorJson.h"                     // CorJson
 #include "corJson/corJsonCreate.h"               // corJsonCreate
 #include "corJson/corJsonParse.h"                // corJsonParse
+#include "corJson/corJsonRender.h"               // corJsonRender
+#include "corJson/corJsonRenderSize.h"           // corJsonRenderSize
 
 #include "unitHelp.h"
 
@@ -69,7 +71,19 @@ CorNode* tree(const char* json)
 
 const char* text(CorNode* nodeP)
 {
-  return (nodeP != NULL) ? jsonText(testAlloc(), nodeP) : NULL;
+  CorJson j;
+
+  if (nodeP == NULL)
+    return NULL;
+
+  corJsonCreate(&j, testAlloc());
+  j.spacesPerIndent = 0;                         // on one line, without a space
+  j.nlString        = "";
+  j.stringBeforeColon = "";
+  j.stringAfterColon  = "";
+  char* out = corAlloc(testAlloc(), corJsonRenderSize(&j, nodeP) + 1);
+  corJsonRender(&j, nodeP, out);
+  return out;
 }
 
 
