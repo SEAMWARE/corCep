@@ -277,17 +277,20 @@ static time_t sunTime(long n, double lat, double lon, bool rise)
 //
 // atNext - the first time after <after> an 'at' rule fires; 0: none within a year (the sun never rises or sets there)
 //
+// The offset is on the time of a day: the first day looked at is the one <after> less the offset is in - a late
+// evening plus an hour is the next day's, and an offset may be longer than a day.
+//
 time_t atNext(const CepRule* ruleP, time_t after)
 {
+  time_t from = after - ruleP->offsetS;
+
   if (ruleP->atKind == CepAtClock)
   {
     struct tm tm;
 
     for (int days = 0; days < 3; days++)
     {
-      time_t t = after;
-
-      localtime_r(&t, &tm);
+      localtime_r(&from, &tm);
       tm.tm_mday += days;
       tm.tm_hour  = ruleP->atSecond / 3600;
       tm.tm_min   = (ruleP->atSecond / 60) % 60;
@@ -301,13 +304,13 @@ time_t atNext(const CepRule* ruleP, time_t after)
     return 0;
   }
 
-  long n0 = (long) floor(after / 86400.0 + 2440587.5 - 2451545.0) - 1;
+  long n0 = (long) floor(from / 86400.0 + 2440587.5 - 2451545.0) - 1;
 
   for (long n = n0; n < n0 + 370; n++)
   {
     time_t t = sunTime(n, ruleP->lat, ruleP->lon, ruleP->atKind == CepAtSunrise);
 
-    if ((t != 0) && (t + ruleP->offsetS > after))
+    if ((t != 0) && (t > from))
       return t + ruleP->offsetS;
   }
 
