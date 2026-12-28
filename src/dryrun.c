@@ -944,7 +944,8 @@ static CorNode* replay(CorAlloc* aP, CorNode* bodyP, char* why, int whyLen)
   //
   // The end
   //
-  long long end = ((events > 0) ? evV[events - 1].at : 0) + DR_FOR_DEFAULT;
+  long long last = (events > 0) ? evV[events - 1].at : 0;
+  long long end  = (last <= DR_FOR_MAX_MS) ? last + DR_FOR_DEFAULT : last;   // beyond: refused below
   if (forP != NULL)
   {
     long long forMs;
