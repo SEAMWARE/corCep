@@ -16,6 +16,7 @@
 #include <sys/types.h>                           // ssize_t
 
 #include "corBase/corUnitTest.h"                 // COR_MOCK
+#include "corHttp/CorHttp.h"                     // CorHttpConn
 
 #include "corCep.h"
 
@@ -35,6 +36,7 @@ COR_MOCK(bool, brokerRequestText, (CorAlloc* aP, CorRestVerb verb, const char* p
 COR_MOCK(bool, brokerAdminGet, (CorAlloc* aP, const char* path, CepResponse* rP), (aP, path, rP))
 COR_MOCK(void, engineQueue, (const char* which, const char* body, int bodyLen), (which, body, bodyLen))
 COR_MOCK(long long, nowMs, (void), ())
+COR_MOCK(const char*, corHttpHeader, (CorHttpConn* connP, const char* name), (connP, name))
 COR_MOCK(bool, authorVerify, (CorAlloc* aP, const char* jws, CorNode* whenP, CorNode* thenP, CorNode* elseP, char** tokenP, char* why, int whyLen), (aP, jws, whenP, thenP, elseP, tokenP, why, whyLen))
 COR_MOCK(int, authorMay, (CorAlloc* aP, const char* token, const char* method, const char* path, const char* body, char* why, int whyLen), (aP, token, method, path, body, why, whyLen))
 
