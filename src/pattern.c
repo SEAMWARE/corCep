@@ -576,7 +576,7 @@ static bool feedRepeat(CepRule* ruleP, Part* pP, long long now)
   }
   pP->times = kept;
 
-  if (pP->times == ruleP->min)                   // cannot happen - a full list is a match - but never write past it
+  if (pP->times == ruleP->min)                   // a state read back, its list full (a full one of corCep's own is a match)
   {
     memmove(&pP->timeV[0], &pP->timeV[1], (ruleP->min - 1) * sizeof(long long));
     --pP->times;
