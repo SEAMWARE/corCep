@@ -1,0 +1,109 @@
+#
+# FILE            cep_subscription_retry.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# A subscription the broker does not make (engine.c watchesApply, subs.c): asked for again till it is, and the rule
+# works then, with no change to the rules; one the broker refuses is not asked for again, and said. A proxy
+# (tools/ftFlakyBroker.py, "SUBSCRIBE <status>") answers POST /subscriptions.
+#
+--NAME--
+A subscription not made: asked for again after a 503, not after a 400
+
+--TAGS--
+cep rules subscriptions
+
+--INIT--
+cepTestInit
+
+--RUN--
+FAIL="$CEP_TEST_DIR/fail"
+PPORT=$((CEP_PORT + 5))
+rm -f "$FAIL"
+flakyBrokerStart $PPORT "$FAIL" "$CEP_TEST_DIR/patches.log"
+SW=urn:ngsi-ld:WallSwitch:office
+rule() { ngsildStatus POST /entities "{\"id\": \"urn:ngsi-ld:Rule:$1\", \"type\": \"Rule\",
+  \"when\": {\"type\": \"JsonProperty\", \"json\": {\"entity\": \"$SW\", \"attribute\": \"$1\"}},
+  \"then\": {\"type\": \"JsonProperty\", \"json\": [{\"entity\": \"urn:ngsi-ld:Light:office\", \"set\": {\"$1\": true}}]}}"; }
+
+
+echo "01. A switch, a light; corCep through the proxy, no rules"
+echo "========================================================="
+ngsildStatus POST /entities "{\"id\": \"$SW\", \"type\": \"WallSwitch\", \"a\": {\"type\": \"Property\", \"value\": 0}, \"b\": {\"type\": \"Property\", \"value\": 0}}"
+ngsildStatus POST /entities '{"id": "urn:ngsi-ld:Light:office", "type": "Light"}'
+CEP_BROKER_URL="http://127.0.0.1:$PPORT" cepStart --stats-interval 0
+echo
+echo
+
+
+echo "02. POST /subscriptions answered 503; rule 'a' made: its subscription is not"
+echo "============================================================================"
+echo "SUBSCRIBE 503" > "$FAIL"
+rule a
+cepAwaitLog "not every subscription made - again in 1 s"
+echo "subscriptions: $(cepSubs | grep -c 'corcep-[0-9]')"
+echo
+echo
+
+
+echo "03. The broker healed: the subscription made, and rule 'a' fires"
+echo "================================================================"
+rm -f "$FAIL"
+subsAwait 1
+press $SW a
+firedAwait a 1
+echo
+echo
+
+
+echo "04. 400: rule 'b' stays without its subscription, not asked for again - 'a' goes on"
+echo "==================================================================================="
+echo "SUBSCRIBE 400" > "$FAIL"
+rule b
+cepAwaitLog "2 rules,"
+cepAwaitLog "Subscription:corcep-1 .*made to fail" | grep -o "POST subscription .*(.*)"
+rm -f "$FAIL"
+sleep 1.5
+press $SW b
+press $SW a
+firedAwait a 2
+echo "b fired: $(firedCount b)"
+echo "asked for again: $(grep -c 'again in' "$CEP_TEST_DIR/corCep.log")"
+echo
+echo
+
+
+--TEARDOWN--
+cepStop
+cepPidStop "$CEP_TEST_DIR/proxy.pid"
+
+--EXPECT--
+01. A switch, a light; corCep through the proxy, no rules
+=========================================================
+POST /entities: 201
+POST /entities: 201
+
+
+02. POST /subscriptions answered 503; rule 'a' made: its subscription is not
+============================================================================
+POST /entities: 201
+not every subscription made - again in 1 s
+subscriptions: 0
+
+
+03. The broker healed: the subscription made, and rule 'a' fires
+================================================================
+a: 1
+
+
+04. 400: rule 'b' stays without its subscription, not asked for again - 'a' goes on
+===================================================================================
+POST /entities: 201
+2 rules, 2 subscriptions
+POST subscription urn:ngsi-ld:Subscription:corcep-1 (corCep: urn:ngsi-ld:WallSwitch:office b)
+a: 2
+b fired: 0
+asked for again: 1
+
+

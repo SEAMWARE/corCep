@@ -1,0 +1,102 @@
+#
+# FILE            cep_action_step_until_entity.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# 'until' on one named entity in a rule of a type (engine.c untilSet): the step of every entity stops at it; 'until' on a
+# type: the step its own entity started, the others go on.
+#
+--NAME--
+step ... until: an event of one named entity stops the steps of all; of a type, its own entity's
+
+--TAGS--
+cep action step
+
+--INIT--
+cepTestInit
+
+--RUN--
+B=urn:ngsi-ld:Button:stop
+rule() {  # rule <until event's selector>
+  ngsildStatus POST /entities "{\"id\": \"urn:ngsi-ld:Rule:blinds\", \"type\": \"Rule\",
+    \"when\": {\"type\": \"JsonProperty\", \"json\": {\"events\": [{\"event\": \"up\", \"type\": \"WallSwitch\", \"attribute\": \"up\"},
+                                                         {\"event\": \"stop\", $1, \"attribute\": \"stop\"}], \"pattern\": \"up\"}},
+    \"then\": {\"type\": \"JsonProperty\", \"json\": [{\"entity\": \"urn:ngsi-ld:Blind:floor1\",
+             \"step\": {\"attribute\": \"level\", \"by\": 1, \"every\": \"PT0.2S\"}, \"until\": \"stop\"}]}}"
+}
+level() { entityKv urn:ngsi-ld:Blind:floor1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["level"])'; }
+moving() {
+  local a b
+  sleep 0.5; a=$(level); sleep 0.8; b=$(level)
+  [ "$a" = "$b" ] && echo "still" || echo "moving"
+}
+
+
+echo "01. Two switches, a stop button, a blind; rule 'blinds': any switch's up, until the button's stop"
+echo "================================================================================================="
+for s in 1 2; do
+  ngsildStatus POST /entities "{\"id\": \"urn:ngsi-ld:WallSwitch:$s\", \"type\": \"WallSwitch\", \"up\": {\"type\": \"Property\", \"value\": 0}, \"stop\": {\"type\": \"Property\", \"value\": 0}}"
+done
+ngsildStatus POST /entities "{\"id\": \"$B\", \"type\": \"Button\", \"stop\": {\"type\": \"Property\", \"value\": 0}}"
+ngsildStatus POST /entities '{"id": "urn:ngsi-ld:Blind:floor1", "type": "Blind", "level": {"type": "Property", "value": 0}}'
+rule "\"entity\": \"$B\""
+cepStart
+echo
+echo
+
+
+echo "02. Switch 1 up: the blind moves; the button: it stops"
+echo "======================================================"
+press urn:ngsi-ld:WallSwitch:1 up
+moving
+press $B stop
+moving
+echo
+echo
+
+
+echo "03. until: a switch's own stop - the other switch's does not stop it"
+echo "===================================================================="
+ngsildStatus DELETE /entities/urn:ngsi-ld:Rule:blinds
+cepAwaitLog "0 rules,"
+rule '"type": "WallSwitch"'
+cepAwaitLog "1 rule,.*2 subscriptions" > /dev/null
+subsAwait 2
+press urn:ngsi-ld:WallSwitch:1 up
+press urn:ngsi-ld:WallSwitch:2 stop
+moving
+press urn:ngsi-ld:WallSwitch:1 stop
+moving
+echo
+echo
+
+
+--TEARDOWN--
+cepStop
+
+--EXPECT--
+01. Two switches, a stop button, a blind; rule 'blinds': any switch's up, until the button's stop
+=================================================================================================
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+POST /entities: 201
+
+
+02. Switch 1 up: the blind moves; the button: it stops
+======================================================
+moving
+still
+
+
+03. until: a switch's own stop - the other switch's does not stop it
+====================================================================
+DELETE /entities/urn:ngsi-ld:Rule:blinds: 204
+0 rules, 0 subscriptions
+POST /entities: 201
+moving
+still
+
+
