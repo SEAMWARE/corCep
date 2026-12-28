@@ -106,6 +106,7 @@ extern void  senderCreate(const char* ruleId, int action, const char* entity, co
 extern void  senderDelete(const char* ruleId, int action, const char* entity, const char* author);                    // DELETE /entities/<id>
 extern int   senderDrain(long long ms);                                                          // at a stop; still waiting
 extern char* urlEncode(CorAlloc* allocP, const char* s);
+extern char* strJoin(CorAlloc* allocP, ...) __attribute__((sentinel));                          // strings one after the other, the last argument NULL
 extern bool  nonexistentTenant(CepResponse* respP);
 typedef bool (*CepGetFn)(CorAlloc* allocP, const char* path, const char* query, CepResponse* respP);   // a transport's get
 extern bool  getAll(CorAlloc* allocP, CepGetFn getFn, const char* path, const char* query, CepResponse* respP);    // every page

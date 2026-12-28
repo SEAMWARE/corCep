@@ -66,6 +66,38 @@ char* urlEncode(CorAlloc* allocP, const char* s)
 
 // -----------------------------------------------------------------------------
 //
+// strJoin - the strings one after the other, in allocP: a path or a query of any length. The last argument is NULL
+//
+char* strJoin(CorAlloc* allocP, ...)
+{
+  va_list args;
+  size_t  len = 0;
+
+  va_start(args, allocP);
+  for (const char* s = va_arg(args, const char*); s != NULL; s = va_arg(args, const char*))
+    len += strlen(s);
+  va_end(args);
+
+  char* out = corAlloc(allocP, len + 1);
+  char* p   = out;
+
+  va_start(args, allocP);
+  for (const char* s = va_arg(args, const char*); s != NULL; s = va_arg(args, const char*))
+  {
+    size_t n = strlen(s);
+    memcpy(p, s, n);
+    p += n;
+  }
+  va_end(args);
+  *p = 0;
+
+  return out;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // jsonText - a tree as JSON text, in allocP
 //
 char* jsonText(CorAlloc* allocP, CorNode* nodeP)
@@ -111,22 +143,14 @@ bool getAll(CorAlloc* allocP, CepGetFn getFn, const char* path, const char* quer
   CorNode*    allP   = NULL;
   const char* firstP = NULL;                       // the id of the first item of the page before
   int         offset = 0;
-  char        q[2048];
 
   while (1)
   {
-    int qLen = snprintf(q, sizeof(q), "%s%slimit=1000&offset=%d", (query != NULL) ? query : "", ((query != NULL) && (query[0] != 0)) ? "&" : "", offset);
+    char page[48];
+    snprintf(page, sizeof(page), "limit=1000&offset=%d", offset);
 
-    if (qLen >= (int) sizeof(q))
-    {
-      respP->status = 0;
-      respP->body   = NULL;
-      respP->text   = NULL;
-      snprintf(respP->error, sizeof(respP->error), "the query too long (%d bytes)", qLen);
-      return false;
-    }
-
-    bool got = getFn(allocP, path, q, respP);
+    char* q   = strJoin(allocP, (query != NULL) ? query : "", ((query != NULL) && (query[0] != 0)) ? "&" : "", page, NULL);
+    bool  got = getFn(allocP, path, q, respP);
 
     if ((got == false) || (respP->status != 200))
       return got;                                  // the caller reads the status, as of a single GET

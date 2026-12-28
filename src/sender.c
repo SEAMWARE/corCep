@@ -326,15 +326,9 @@ static void* senderThread(void* arg)
     tP->sending = true;
     pthread_mutex_unlock(&mutex);
 
-    char        path[1024];
-    CepResponse resp = { 0 };
-
-    if (pP->verb == CorVerbPost)
-      snprintf(path, sizeof(path), "/entities");
-    else if (pP->verb == CorVerbDelete)
-      snprintf(path, sizeof(path), "/entities/%s", urlEncode(&alloc, id));
-    else
-      snprintf(path, sizeof(path), "/entities/%s/attrs", urlEncode(&alloc, id));
+    CepResponse resp  = { 0 };
+    const char* attrs = (pP->verb == CorVerbDelete) ? "" : "/attrs";
+    const char* path  = (pP->verb == CorVerbPost) ? "/entities" : strJoin(&alloc, "/entities/", urlEncode(&alloc, id), attrs, NULL);
 
     //
     // The author's rights (author.c): the PDP asked first - a no is final, no answer is tried again, as the broker's
@@ -346,12 +340,9 @@ static void* senderThread(void* arg)
 
     if (pP->author != NULL)
     {
-      char ldPath[1100];                         // as the PEP hands it over: decoded (APISIX's uri)
+      // as the PEP hands it over: decoded (APISIX's uri)
+      const char* ldPath = (pP->verb == CorVerbPost) ? "/ngsi-ld/v1/entities" : strJoin(&alloc, "/ngsi-ld/v1/entities/", id, attrs, NULL);
 
-      if (pP->verb == CorVerbPost)
-        snprintf(ldPath, sizeof(ldPath), "/ngsi-ld/v1/entities");
-      else
-        snprintf(ldPath, sizeof(ldPath), "/ngsi-ld/v1/entities/%s%s", id, (pP->verb == CorVerbDelete) ? "" : "/attrs");
       may = authorMay(&alloc, pP->author, verbName(pP->verb), ldPath, pP->body, why, sizeof(why));
     }
 

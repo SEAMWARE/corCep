@@ -363,8 +363,6 @@ void brokerFailed(char* why, int whyLen, const char* what, CepResponse* respP)
 static CorNode* targetsGet(CorAlloc* allocP, CepAction* aP, bool values, char* why, int whyLen)
 {
   CepResponse resp;
-  char        path[1024];
-  char        query[2048];
 
   if (aP->entity != NULL)
   {
@@ -378,8 +376,8 @@ static CorNode* targetsGet(CorAlloc* allocP, CepAction* aP, bool values, char* w
       return listP;
     }
 
-    snprintf(path,  sizeof(path),  "/entities/%s", urlEncode(allocP, aP->entity));
-    snprintf(query, sizeof(query), "attrs=%s&options=keyValues", urlEncode(allocP, aP->attribute));
+    char* path  = strJoin(allocP, "/entities/", urlEncode(allocP, aP->entity), NULL);
+    char* query = strJoin(allocP, "attrs=", urlEncode(allocP, aP->attribute), "&options=keyValues", NULL);
 
     if ((cepTransport->get(allocP, path, query, &resp) == false) || (resp.status != 200) || (resp.body == NULL))
     {
@@ -391,8 +389,8 @@ static CorNode* targetsGet(CorAlloc* allocP, CepAction* aP, bool values, char* w
     return listP;
   }
 
-  snprintf(query, sizeof(query), "type=%s%s%s&options=keyValues", urlEncode(allocP, aP->type),
-           (aP->q != NULL) ? "&q=" : "", (aP->q != NULL) ? urlEncode(allocP, aP->q) : "");
+  char* query = strJoin(allocP, "type=", urlEncode(allocP, aP->type), (aP->q != NULL) ? "&q=" : "", (aP->q != NULL) ? urlEncode(allocP, aP->q) : "",
+                        "&options=keyValues", NULL);
 
   if ((getAll(allocP, cepTransport->get, "/entities", query, &resp) == false) || (resp.status != 200) || (resp.body == NULL) || (resp.body->type != CorArray))
   {
@@ -808,11 +806,9 @@ static bool actionRun(CorAlloc* allocP, CepRule* ruleP, int action, CepAction* a
 //
 static bool condHolds(CorAlloc* allocP, CepRule* ruleP, CepCondition* cP)
 {
-  char        query[2048];
   CepResponse resp;
-
-  snprintf(query, sizeof(query), "type=%s%s%s&q=%s&options=keyValues&limit=1", urlEncode(allocP, cP->type),
-           (cP->entity != NULL) ? "&id=" : "", (cP->entity != NULL) ? urlEncode(allocP, cP->entity) : "", urlEncode(allocP, cP->q));
+  char*       query = strJoin(allocP, "type=", urlEncode(allocP, cP->type), (cP->entity != NULL) ? "&id=" : "",
+                              (cP->entity != NULL) ? urlEncode(allocP, cP->entity) : "", "&q=", urlEncode(allocP, cP->q), "&options=keyValues&limit=1", NULL);
 
   if ((cepTransport->get(allocP, "/entities", query, &resp) == false) || (resp.status != 200) || (resp.body == NULL) || (resp.body->type != CorArray))
   {
@@ -1004,10 +1000,8 @@ static void statsWrite(CorAlloc* allocP, Stats* sP)
     corTreeChildAdd(bodyP, errP);
   }
 
-  char        path[1024];
   CepResponse resp;
-
-  snprintf(path, sizeof(path), "/entities/%s/attrs", urlEncode(allocP, sP->id));
+  char*       path   = strJoin(allocP, "/entities/", urlEncode(allocP, sP->id), "/attrs", NULL);
   const char* before = tenantUse(cep.rulesTenant);   // the Rule entities' tenant
   bool        posted = cepTransport->statsPost(allocP, path, bodyP, &resp);
   tenantUse(before);
@@ -1422,7 +1416,7 @@ static void rightsCheck(void)
       CepAction*  aP     = &ruleP->actionV[ax];
       const char* method = NULL;
       char*       body   = NULL;
-      char        path[1100];
+      char*       path   = NULL;
       char        why[600];
 
       if ((aP->entity == NULL) || aP->vars)
@@ -1431,7 +1425,7 @@ static void rightsCheck(void)
       if (aP->kind == CepActionDelete)
       {
         method = "DELETE";
-        snprintf(path, sizeof(path), "/ngsi-ld/v1/entities/%s", aP->entity);   // decoded, as the PEP hands it over
+        path   = strJoin(&alloc, "/ngsi-ld/v1/entities/", aP->entity, NULL);   // decoded, as the PEP hands it over
       }
       else if ((aP->kind == CepActionSet) || (aP->kind == CepActionToggle))
       {
@@ -1447,7 +1441,7 @@ static void rightsCheck(void)
 
         method = "PATCH";
         body   = jsonText(&alloc, bodyP);
-        snprintf(path, sizeof(path), "/ngsi-ld/v1/entities/%s/attrs", aP->entity);
+        path   = strJoin(&alloc, "/ngsi-ld/v1/entities/", aP->entity, "/attrs", NULL);
       }
       else
         continue;
