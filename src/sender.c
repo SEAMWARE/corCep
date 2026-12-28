@@ -175,25 +175,21 @@ static void enqueue(const char* ruleId, int action, const char* entity, CorRestV
   }
 
   //
-  // Full: the oldest not out is dropped
+  // Full: the oldest not out is dropped - never the tail, QUEUE_MAX being more than two
   //
   Patch* droppedP = NULL;
   if (tP->len >= QUEUE_MAX)
   {
     Patch** prevPP = tP->sending ? &tP->head->next : &tP->head;
+
     droppedP = *prevPP;
-    if (droppedP != NULL)
+    *prevPP  = droppedP->next;
+    --tP->len;
+    --waiting;
+    if (tP->sending == false)
     {
-      *prevPP = droppedP->next;
-      if (tP->tail == droppedP)
-        tP->tail = (prevPP == &tP->head) ? NULL : tP->head;
-      --tP->len;
-      --waiting;
-      if (prevPP == &tP->head)
-      {
-        tP->backoffMs = 0;
-        tP->dueAt     = 0;
-      }
+      tP->backoffMs = 0;
+      tP->dueAt     = 0;
     }
   }
 
@@ -255,7 +251,7 @@ bool retriable(bool answered, int status)
 
 // -----------------------------------------------------------------------------
 //
-// nextDue - the target whose head is due first (not out); NULL: none. *dueAtP: its time
+// nextDue - the target whose head is due first; NULL: none. *dueAtP: its time
 //
 static Target* nextDue(long long* dueAtP)
 {
@@ -263,8 +259,6 @@ static Target* nextDue(long long* dueAtP)
 
   for (Target* tP = targetList; tP != NULL; tP = tP->next)
   {
-    if ((tP->head == NULL) || tP->sending)
-      continue;
     if ((bestP == NULL) || (tP->dueAt < bestP->dueAt))
       bestP = tP;
   }

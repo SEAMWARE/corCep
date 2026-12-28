@@ -8,11 +8,14 @@
 //
 #include <errno.h>                               // errno, ENOSPC
 #include <stdio.h>                               // fopen
+#include <stdlib.h>                              // free
 #include <string.h>                              // memcmp
 #include <sys/stat.h>                            // stat, mkdir
 #include <unistd.h>                              // access
 
+#include "corAlloc/corAlloc.h"                   // corAlloc
 #include "corBase/corUnitTest.h"                 // COR_TEST, COR_CHECK*
+#include "corTree/corTreeBin.h"                  // corTreeBinEncode
 
 #include "corCep.h"
 #include "mocks.h"
@@ -144,7 +147,34 @@ COR_TEST(notAState)
   COR_CHECK(startsEmpty("Not a directory, starting empty"));
 }
 
+COR_TEST(damagedInside)                          // a state, its tenant's not one
+{
+  CorBinTables tables;
+  CorBinBuffer out = { NULL, 0, 0 };
+
+  corTreeBinTablesInit(&tables, 4096, 4096);
+  corTreeBinEncode(tree("{\"version\":2,\"tenants\":[7,{\"tenant\":7},{\"tenant\":\"cep\",\"version\":1,\"rules\":7}],\"steps\":7}"), NULL, &tables, &out);
+  corTreeBinTablesRelease(&tables);
+
+  char* bytes = corAlloc(testAlloc(), 8 + out.len);
+  memcpy(bytes, "corCepS", 8);
+  memcpy(&bytes[8], out.buf, out.len);
+  stateFile = tmpPath("state");
+  fileWrite(stateFile, bytes, 8 + out.len);
+  free(out.buf);
+
+  logCatch();
+  cep.single      = true;
+  cep.rulesTenant = cep.tenants = "cep";
+  stateLoad();
+  tenantsRefresh(NULL, 0);
+  COR_CHECK(logHas("- 0 rules' matches and deadlines, 0 steps read"));
+  stateRelease();
+  tenantsFree();
+}
+
 static void* noMalloc(size_t size) { (void) size; return NULL; }
+static void* noCalloc(size_t n, size_t size) { (void) n; (void) size; return NULL; }
 
 COR_TEST(noMemoryToRead)
 {
@@ -188,6 +218,18 @@ COR_TEST(notWritten)
   COR_CHECK(stateSave());
   stat(stateFile, &st);
   tenantsRefresh(NULL, 0);                       // from here on, another state
+
+  callocMock = noCalloc;                         // the bytes first
+  COR_CHECK(stateSave() == false);
+  COR_CHECK(stateSave() == false);
+  callocMock = NULL;
+  COR_CHECK(logHas("- not written: out of memory"));
+  COR_CHECK(sizeIs(st.st_size));
+  COR_CHECK(stateSave());
+  stat(stateFile, &st);
+  tenantsFree();
+  cep.tenants = "north";
+  tenantsRefresh(NULL, 0);
 
   writeMock = diskFullAtOnce;
   COR_CHECK(stateSave() == false);

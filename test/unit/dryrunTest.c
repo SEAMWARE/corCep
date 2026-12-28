@@ -140,7 +140,7 @@ COR_TEST(theState)
 {
   #define OPEN(at, id, value) "{\"at\":" at ",\"entity\":\"" id "\",\"attribute\":\"open\",\"value\":" value "}"
   COR_CHECK_STR(fires("{\"rules\":[" RULE("r", "\"open\"", "", SET) "]," START ",\"entities\":["
-                      "{\"id\":\"d1\",\"type\":\"Door\",\"@context\":\"x\",\"open\":{\"type\":\"Property\",\"value\":0},\"floor\":{\"type\":\"Attic\"}}],"
+                      "{\"id\":\"d1\",\"type\":\"Door\",\"@context\":\"x\",\"open\":{\"type\":\"Property\",\"value\":0},\"floor\":{\"type\":\"Attic\"},\"room\":{\"type\":7}}],"
                       "\"events\":[" OPEN("1", "d1", "0") "," OPEN("2", "d1", "{\"type\":\"Property\",\"value\":2.5}") "," OPEN("3", "w1", "1") "]}"),
                 "[" FIRE("2", "18:00:00.002", L1) "]");
   COR_CHECK_STR(fires("{\"rules\":[" RULE("r", "\"open\"", "", SET) "]," START ",\"events\":[" OPEN("1", "d1", "1") ","
@@ -182,6 +182,14 @@ COR_TEST(actions)
   COR_CHECK_STR(DO("{\"create\":{\"type\":\"Alarm\",\"n\":\"${open.value}\"}},{\"create\":{\"id\":\"urn:a\",\"type\":\"Alarm\"}}"),
                 DID("{\"create\":{\"type\":\"Alarm\",\"n\":3},\"entities\":[]},{\"create\":{\"id\":\"urn:a\",\"type\":\"Alarm\"},\"entities\":[\"urn:a\"]}"));
   COR_CHECK(strstr(DO("{\"entity\":\"l${shut.value}\",\"toggle\":\"on\"}," SET), "\"fired\":true,\"actions\":[{\"failed\":\"") != NULL);
+}
+
+COR_TEST(otherwise)
+{
+  #define ELSE "{\"rules\":[{\"id\":\"r\",\"when\":{\"json\":{\"pattern\":{\"cron\":\"0 * * * * *\"},\"if\":" Q("a==2") "}}," \
+               "\"then\":{\"json\":[" SET "]},\"else\":{\"json\":[{\"entity\":\"l2\",\"delete\":true}]}}]," START ",\"entities\":[" HQ "],\"for\":\"PT90S\"}"
+  COR_CHECK_STR(fires(ELSE), "[{\"at\":60000,\"time\":\"2026-11-17T18:01:00.000Z\",\"rule\":\"r\",\"entity\":null,\"else\":true,"
+                "\"why\":\"'if' a==2 does not hold\",\"fired\":true,\"actions\":[{\"delete\":true,\"entities\":[\"l2\"]}]}]");
 }
 
 COR_TEST(noMoreThan1000Fires)

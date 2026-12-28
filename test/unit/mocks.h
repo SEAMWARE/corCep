@@ -13,6 +13,7 @@
 
 #include <pthread.h>                             // pthread_t
 #include <stddef.h>                              // size_t
+#include <stdio.h>                               // FILE
 #include <sys/types.h>                           // ssize_t
 
 #include "corBase/corUnitTest.h"                 // COR_MOCK
@@ -28,6 +29,7 @@ COR_MOCK(int, pthread_create, (pthread_t* tP, const pthread_attr_t* aP, void* (*
 COR_MOCK(int, pthread_cond_timedwait, (pthread_cond_t* cP, pthread_mutex_t* mP, const struct timespec* tP), (cP, mP, tP))
 COR_MOCK(ssize_t, getrandom, (void* buf, size_t len, unsigned flags), (buf, len, flags))
 COR_MOCK(ssize_t, write, (int fd, const void* buf, size_t len), (fd, buf, len))
+COR_MOCK(FILE*, popen, (const char* command, const char* mode), (command, mode))
 COR_MOCK(int, fsync, (int fd), (fd))
 COR_MOCK(int, rename, (const char* from, const char* to), (from, to))
 COR_MOCK(void*, dlsym, (void* handle, const char* name), (handle, name))

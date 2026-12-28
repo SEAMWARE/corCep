@@ -130,6 +130,16 @@ COR_TEST(seqInOrderPerEntity)
   done();
 }
 
+COR_TEST(allThree)
+{
+  rulesSet(rule("r", "{\"all\":[\"a\",\"b\",\"c\"],\"within\":\"PT1S\"}", ""), 0);
+  COR_CHECK_STR(event("Badge", "x", 0), "");
+  COR_CHECK_STR(event("Door", "x", 100), "");
+  COR_CHECK_STR(event("Door", "x", 200), "");
+  COR_CHECK_STR(event("Gate", "x", 300), "r(x)");
+  done();
+}
+
 COR_TEST(allInAnyOrder)
 {
   rulesSet(rule("r", "{\"all\":[\"a\",\"b\"],\"within\":\"PT1S\"}", ""), 0);

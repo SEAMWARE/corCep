@@ -6,19 +6,19 @@
 //
 // corCep's main: what it does not start without
 //
-#define main corCepMain
-#include "../../src/corCep.c"
-#undef main
-
+#include <string.h>                              // memset
 #include <sys/wait.h>                            // waitpid
 #include <unistd.h>                              // fork, alarm
 
 #include "corBase/corUnitTest.h"                 // COR_TEST, COR_CHECK*
 
+#include "corCep.h"
 #include "mocks.h"
 #include "unitHelp.h"
 
 
+
+extern int  corCepMain(int argC, char* argV[]);  // src/corCep.c's main (makefile)
 
 static bool subsAnswer = true;
 
@@ -75,7 +75,9 @@ COR_TEST(noSender)
   //
   // The threads before the sender's first are the listener's: one more allowed at each turn, a process each
   //
-  for (threadsLeft = 1; threadsLeft < 64; threadsLeft++)
+  bool refused = false;
+
+  for (threadsLeft = 1; (threadsLeft < 64) && (refused == false); threadsLeft++)
   {
     int   status = 0;
     pid_t pid    = fork();
@@ -88,10 +90,9 @@ COR_TEST(noSender)
       _exit(logHas("the actions' sender could not be started") ? 40 + rc : 0);
     }
     waitpid(pid, &status, 0);
-    if (WIFEXITED(status) && (WEXITSTATUS(status) == 41))
-      return;
+    refused = WIFEXITED(status) && (WEXITSTATUS(status) == 41);
     if (WIFSIGNALED(status))
       break;
   }
-  COR_CHECK(false);
+  COR_CHECK(refused);
 }

@@ -61,6 +61,24 @@ static const char* atAfter(CepRule rule, const char* after)
 
 
 
+static const char* cronAfterUtc(const char* cron, const char* after)   // <after>: the wall clock an hour ahead of UTC
+{
+  setenv("TZ", "CET-1", 1);
+  tzset();
+  time_t t = at(after);
+  madrid();
+
+  CepRule rule;
+  char    why[256] = "";
+
+  memset(&rule, 0, sizeof(rule));
+  rule.kind = CepPatternCron;
+  cronParse(cron, &rule.cron, why, sizeof(why));
+  return scheduleText(scheduleNext(&rule, t), format("%40s", ""), 40);
+}
+
+
+
 // -----------------------------------------------------------------------------
 //
 // cron - each field, the names, the ranges, the steps
@@ -146,6 +164,14 @@ COR_TEST(atClock)
   COR_CHECK_STR(atAfter(rule, "2026-01-01 07:00:30"), "2026-01-02 07:00:30 +0100");
   rule.offsetS = -3600;
   COR_CHECK_STR(atAfter(rule, "2026-01-01 06:30:00"), "2026-01-02 06:00:30 +0100");
+}
+
+COR_TEST(cronInAnHourRepeated)                  // 2026-10-25: 03:00 +0200 is 02:00 +0100
+{
+  const char* first = cronAfterUtc("45 2 * * *", "2026-10-25 01:40:00");
+
+  COR_CHECK(strncmp(first, "2026-10-25 02:45:00 +0", 22) == 0);                                      // the C library says which of the two
+  COR_CHECK_STR(cronAfterUtc("45 2 * * *", (first[22] == '2') ? "2026-10-25 01:45:00" : "2026-10-25 02:45:00"), "2026-10-26 02:45:00 +0100");
 }
 
 COR_TEST(atOffsetOverMidnight)

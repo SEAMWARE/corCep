@@ -76,6 +76,14 @@ COR_TEST(commandFailing)
   COR_CHECK_STR(init(NULL, "echo"), "--token-command: 'echo' printed no token");
 }
 
+static FILE* noProcess(const char* cmd, const char* mode) { (void) cmd; (void) mode; return NULL; }
+
+COR_TEST(commandNotRun)
+{
+  popenMock = noProcess;
+  COR_CHECK_STR(init(NULL, "echo a"), "--token-command: 'echo a' could not be run");
+}
+
 COR_TEST(commandAgain)
 {
   char* path = tmpPath("n");

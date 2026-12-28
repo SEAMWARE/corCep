@@ -66,7 +66,7 @@ static bool fakeStats(CorAlloc* aP, const char* path, CorNode* bodyP, CepRespons
 
 static void action(const char* ruleId, int action, const char* what, const char* id, const char* body, const char* author)
 {
-  asked = format("%s%s %d %s%s %s%s%s%s%s|", asked, ruleId, action, tenantNow(), what, id, (body[0] != 0) ? " " : "", (body[0] != 0) ? text(tree(body)) : "",
+  asked = format("%s%s %d %s%s%s %s%s%s%s%s|", asked, ruleId, action, tenantNow(), (tenantNow()[0] != 0) ? ":" : "", what, id, (body[0] != 0) ? " " : "", (body[0] != 0) ? text(tree(body)) : "",
                  (author != NULL) ? " by " : "", (author != NULL) ? author : "");
   if ((stopAt != NULL) && (strstr(asked, stopAt) != NULL))
     cepStopping = SIGTERM;
@@ -349,6 +349,20 @@ COR_TEST(stepStopped)
   door("d1", "true");
   COR_CHECK_INT(steps(0), 0);
   COR_CHECK(logHas("rule urn:r:1: step of level stopped - no target"));
+  done();
+}
+
+COR_TEST(stepsOfTwoTenants)
+{
+  cep.tenants = ",north";
+  start(rule(STEP("")));
+  getBody = "{\"id\":\"l1\",\"level\":15}";
+  door("d1", "true");
+  workAt = clockMs;
+  eventHandle(&work, 10, "north", format("{\"data\":[{\"id\":\"d1\",\"open\":true}]}"));
+  gate();                                        // the default tenant's
+  steps(0);
+  COR_CHECK_STR(asked, "urn:r:1 0 north:PATCH l1 {\"level\":" PROP("35") "}|");
   done();
 }
 

@@ -246,8 +246,13 @@ $(UNIT_DIR)/libcorcepunit.a: $(filter-out $(OBJDIR)/corCep.o,$(OBJECTS))
 	rm -f $@
 	ar rcs $@ $^
 
-$(OBJDIR)/corCepUnit: $(UNIT_OBJECTS) $(UNIT_DIR)/libcorcepunit.a $(COR_ARCHIVES)
-	$(CC) $(EXTRA_LDFLAGS) $(UNIT_LINK) -o $@ $(UNIT_OBJECTS) $(UNIT_DIR)/libcorcepunit.a $(UNIT_MOCKS:%=-Wl,--wrap=%) $(LIBS)
+# corCep's main under another name: the tests' program has its own
+$(UNIT_DIR)/corCepMain.o: $(OBJDIR)/corCep.o
+	@mkdir -p $(UNIT_DIR)
+	objcopy --redefine-sym main=corCepMain $< $@
+
+$(OBJDIR)/corCepUnit: $(UNIT_OBJECTS) $(UNIT_DIR)/corCepMain.o $(UNIT_DIR)/libcorcepunit.a $(COR_ARCHIVES)
+	$(CC) $(EXTRA_LDFLAGS) $(UNIT_LINK) -o $@ $(UNIT_OBJECTS) $(UNIT_DIR)/corCepMain.o $(UNIT_DIR)/libcorcepunit.a $(UNIT_MOCKS:%=-Wl,--wrap=%) $(LIBS)
 
 unit: $(OBJDIR)/corCepUnit
 	$(OBJDIR)/corCepUnit $(T)

@@ -178,11 +178,8 @@ bool getAll(CorAlloc* allocP, CepGetFn getFn, const char* path, const char* quer
       allP = pageP;
     else if (pageP->value.head != NULL)            // the page's items after the ones before
     {
-      if (allP->value.head == NULL)
-        allP->value.head = pageP->value.head;
-      else
-        allP->value.tail->next = pageP->value.head;
-      allP->value.tail = pageP->value.tail;
+      allP->value.tail->next = pageP->value.head;
+      allP->value.tail       = pageP->value.tail;
     }
 
     if (items < 1000)
