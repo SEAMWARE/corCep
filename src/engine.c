@@ -484,6 +484,47 @@ static void stepperFree(Stepper* sP)
 
 // -----------------------------------------------------------------------------
 //
+// stepperNew - a stepper with room for <targets> targets, in no list yet; NULL: out of memory
+// stepperTargetAdd - a target of it, at its value now; false: out of memory
+//
+static Stepper* stepperNew(const char* ruleId, const char* tenant, const char* key, const char* attribute, int targets)
+{
+  Stepper* sP = calloc(1, sizeof(Stepper));
+
+  if (sP == NULL)
+    return NULL;
+
+  sP->ruleId    = strdup(ruleId);
+  sP->tenant    = strdup(tenant);
+  sP->key       = strdup(key);
+  sP->attribute = strdup(attribute);
+  sP->idV       = calloc(targets + 1, sizeof(char*));
+  sP->valueV    = calloc(targets + 1, sizeof(double));
+
+  if ((sP->ruleId == NULL) || (sP->tenant == NULL) || (sP->key == NULL) || (sP->attribute == NULL) || (sP->idV == NULL) || (sP->valueV == NULL))
+  {
+    stepperFree(sP);
+    return NULL;
+  }
+
+  return sP;
+}
+
+static bool stepperTargetAdd(Stepper* sP, const char* id, CorNode* valueP)
+{
+  sP->idV[sP->n] = strdup(id);
+  if (sP->idV[sP->n] == NULL)
+    return false;
+
+  sP->valueV[sP->n] = (valueP->type == CorInt) ? (double) valueP->value.i : valueP->value.f;
+  ++sP->n;
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // StepperKey - which steppers: a rule's step of an attribute in a partition, or the steps an 'until' stops
 //
 typedef struct StepperKey
@@ -546,19 +587,13 @@ static bool stepperStart(CorAlloc* allocP, CepRule* ruleP, CepAction* aP, const 
   StepperKey same = { ruleP->id, tenantNow(), key, aP->attribute, -1, NULL };
   steppersDrop(&same);
 
-  Stepper* sP = calloc(1, sizeof(Stepper));
-  int      n  = 0;
-
+  int n = 0;
   for (CorNode* eP = listP->value.head; eP != NULL; eP = eP->next)
     ++n;
 
-  if ((sP == NULL) || ((sP->idV = calloc(n + 1, sizeof(char*))) == NULL) || ((sP->valueV = calloc(n + 1, sizeof(double))) == NULL))
+  Stepper* sP = stepperNew(ruleP->id, tenantNow(), key, aP->attribute, n);
+  if (sP == NULL)
   {
-    if (sP != NULL)
-    {
-      free(sP->idV);
-      free(sP);
-    }
     snprintf(why, whyLen, "step: out of memory");
     return false;
   }
@@ -576,18 +611,17 @@ static bool stepperStart(CorAlloc* allocP, CepRule* ruleP, CepAction* aP, const 
       continue;
     }
 
-    sP->idV[sP->n]    = strdup(idP->value.s);
-    sP->valueV[sP->n] = (vP->type == CorInt) ? (double) vP->value.i : vP->value.f;
-    ++sP->n;
+    if (stepperTargetAdd(sP, idP->value.s, vP) == false)
+    {
+      stepperFree(sP);
+      snprintf(why, whyLen, "step: out of memory");
+      return false;
+    }
   }
 
   long long now = workAt;                        // the event's time: its 'until', if waiting already, comes after the first step
 
-  sP->ruleId    = strdup(ruleP->id);
-  sP->tenant    = strdup(tenantNow());
-  sP->key       = strdup(key);
   sP->untilSub  = ((aP->until >= 0) && (rules != NULL)) ? rules->watchV[ruleP->untilV[aP->until].watch].sub : -1;
-  sP->attribute = strdup(aP->attribute);
   sP->by        = aP->by;
   sP->min       = aP->min;
   sP->max       = aP->max;
@@ -913,11 +947,16 @@ static Stats* statsOf(CepRule* ruleP)
   if (sP == NULL)
     return NULL;
 
-  sP->id    = strdup(ruleP->id);
+  sP->id = strdup(ruleP->id);
+  if (sP->id == NULL)
+  {
+    free(sP);
+    return NULL;
+  }
   sP->fired     = ruleP->firedBase;
   sP->firedElse = ruleP->firedElseBase;
-  sP->next  = statsList;
-  statsList = sP;
+  sP->next      = statsList;
+  statsList     = sP;
 
   return sP;
 }
@@ -1307,33 +1346,27 @@ int steppersLoad(CorNode* topP, long long nowMono, long long nowWall)
     for (CorNode* tP = tV->value.head; tP != NULL; tP = tP->next)
       ++targets;
 
-    Stepper* sP = calloc(1, sizeof(Stepper));
-    if ((sP == NULL) || ((sP->idV = calloc(targets + 1, sizeof(char*))) == NULL) || ((sP->valueV = calloc(targets + 1, sizeof(double))) == NULL))
-    {
-      if (sP != NULL)
-      {
-        free(sP->idV);
-        free(sP);
-      }
-      break;
-    }
+    const char* tenant = ((tenantP != NULL) && (tenantP->type == CorString)) ? tenantP->value.s : stateLegacyTenant();
+    Stepper*    sP     = stepperNew(ruleP->value.s, tenant, keyP->value.s, attrP->value.s, targets);
+    bool        ok     = (sP != NULL);
 
-    for (CorNode* tP = tV->value.head; tP != NULL; tP = tP->next)
+    for (CorNode* tP = tV->value.head; ok && (tP != NULL); tP = tP->next)
     {
       CorNode* idP = (tP->type == CorArray) ? tP->value.head : NULL;
       CorNode* xP  = (idP != NULL) ? idP->next : NULL;
 
       if ((xP == NULL) || (idP->type != CorString) || ((xP->type != CorFloat) && (xP->type != CorInt)))
         continue;
-      sP->idV[sP->n]    = strdup(idP->value.s);
-      sP->valueV[sP->n] = (xP->type == CorInt) ? (double) xP->value.i : xP->value.f;
-      ++sP->n;
+      ok = stepperTargetAdd(sP, idP->value.s, xP);
     }
 
-    sP->ruleId     = strdup(ruleP->value.s);
-    sP->tenant     = strdup(((tenantP != NULL) && (tenantP->type == CorString)) ? tenantP->value.s : stateLegacyTenant());
-    sP->key        = strdup(keyP->value.s);
-    sP->attribute  = strdup(attrP->value.s);
+    if (ok == false)
+    {
+      if (sP != NULL)
+        stepperFree(sP);
+      break;
+    }
+
     sP->nextAt     = nextP->value.i + toMono;
     sP->endAt      = endP->value.i + toMono;
     sP->untilSub   = -1;

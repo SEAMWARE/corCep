@@ -221,11 +221,50 @@ static Part* partOf(State* sP, const char* key)
   if (pP == NULL)
     return NULL;
 
-  pP->key   = strdup(key);
+  pP->key = strdup(key);
+  if (pP->key == NULL)
+  {
+    free(pP);
+    return NULL;
+  }
+
   pP->next  = sP->parts;
   sP->parts = pP;
 
   return pP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// stateNew - a rule's state, empty, not in a list yet; NULL: out of memory
+// stateFree - it, and its partitions
+//
+static void stateFree(State* sP)
+{
+  partsFree(sP);
+  if (sP->id       != NULL) free(sP->id);
+  if (sP->whenText != NULL) free(sP->whenText);
+  free(sP);
+}
+
+static State* stateNew(const char* id, const char* whenText)
+{
+  State* sP = calloc(1, sizeof(State));
+
+  if (sP == NULL)
+    return NULL;
+
+  sP->id       = strdup(id);
+  sP->whenText = strdup(whenText);
+  if ((sP->id == NULL) || (sP->whenText == NULL))
+  {
+    stateFree(sP);
+    return NULL;
+  }
+
+  return sP;
 }
 
 
@@ -294,20 +333,22 @@ void patternsAdopt(CepPatterns* psP, CepRules* rulesP, long long now)
 
     if (sP == NULL)
     {
-      sP = calloc(1, sizeof(State));
+      sP = stateNew(ruleP->id, ruleP->whenText);
       if (sP == NULL)
         continue;
-      sP->id       = strdup(ruleP->id);
-      sP->whenText = strdup(ruleP->whenText);
-      sP->next     = psP->stateList;
-      psP->stateList    = sP;
-      fresh        = true;
+      sP->next       = psP->stateList;
+      psP->stateList = sP;
+      fresh          = true;
     }
     else if (strcmp(sP->whenText, ruleP->whenText) != 0)
     {
+      char* whenText = strdup(ruleP->whenText);
+      if (whenText == NULL)
+        continue;                                // the state goes below, with those of the rules gone
       partsFree(sP);
-      setStr(&sP->whenText, ruleP->whenText);
-      fresh = true;
+      free(sP->whenText);
+      sP->whenText = whenText;
+      fresh        = true;
     }
 
     sP->seen        = true;
@@ -347,10 +388,7 @@ void patternsAdopt(CepPatterns* psP, CepRules* rulesP, long long now)
     if (sP->seen == false)
     {
       *prevPP = sP->next;
-      partsFree(sP);
-      free(sP->id);
-      free(sP->whenText);
-      free(sP);
+      stateFree(sP);
     }
     else
       prevPP = &sP->next;
@@ -391,10 +429,7 @@ void patternsFree(CepPatterns* psP)
   {
     State* sP      = psP->stateList;
     psP->stateList = sP->next;
-    partsFree(sP);
-    free(sP->id);
-    free(sP->whenText);
-    free(sP);
+    stateFree(sP);
   }
   free(psP->ruleStateV);
   free(psP);
@@ -1229,11 +1264,9 @@ int patternsLoad(CepPatterns* psP, CorNode* topP, long long nowMono, long long n
     if ((id == NULL) || (when == NULL) || (pV == NULL) || (pV->type != CorArray))
       continue;
 
-    State* sP = calloc(1, sizeof(State));
+    State* sP = stateNew(id, when);
     if (sP == NULL)
       break;
-    sP->id            = strdup(id);
-    sP->whenText      = strdup(when);
     sP->dropped       = longOf(rP, "dropped");
     sP->droppedValues = longOf(rP, "droppedValues");
 
