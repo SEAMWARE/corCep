@@ -24,6 +24,7 @@ COR_MOCK(void*, calloc, (size_t n, size_t size), (n, size))
 COR_MOCK(void*, realloc, (void* p, size_t size), (p, size))
 COR_MOCK(char*, strdup, (const char* s), (s))
 COR_MOCK(int, pthread_create, (pthread_t* tP, const pthread_attr_t* aP, void* (*fn)(void*), void* arg), (tP, aP, fn, arg))
+COR_MOCK(int, pthread_cond_timedwait, (pthread_cond_t* cP, pthread_mutex_t* mP, const struct timespec* tP), (cP, mP, tP))
 COR_MOCK(ssize_t, getrandom, (void* buf, size_t len, unsigned flags), (buf, len, flags))
 COR_MOCK(ssize_t, write, (int fd, const void* buf, size_t len), (fd, buf, len))
 COR_MOCK(int, fsync, (int fd), (fd))
@@ -33,6 +34,8 @@ COR_MOCK(bool, brokerRequest, (CorAlloc* aP, CorRestVerb verb, const char* path,
 COR_MOCK(bool, brokerRequestText, (CorAlloc* aP, CorRestVerb verb, const char* path, const char* query, const char* body, CepResponse* rP), (aP, verb, path, query, body, rP))
 COR_MOCK(bool, brokerAdminGet, (CorAlloc* aP, const char* path, CepResponse* rP), (aP, path, rP))
 COR_MOCK(void, engineQueue, (const char* which, const char* body, int bodyLen), (which, body, bodyLen))
+COR_MOCK(long long, nowMs, (void), ())
+COR_MOCK(bool, authorVerify, (CorAlloc* aP, const char* jws, CorNode* whenP, CorNode* thenP, CorNode* elseP, char** tokenP, char* why, int whyLen), (aP, jws, whenP, thenP, elseP, tokenP, why, whyLen))
 COR_MOCK(int, authorMay, (CorAlloc* aP, const char* token, const char* method, const char* path, const char* body, char* why, int whyLen), (aP, token, method, path, body, why, whyLen))
 
 #endif  // CORCEP_UNIT_MOCKS_H_
