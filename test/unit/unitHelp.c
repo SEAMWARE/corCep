@@ -374,14 +374,10 @@ static void rsaKeyFree(void)
   EVP_PKEY_free(rsaKeyP);
 }
 
-static EVP_PKEY* rsaKey(void)
+__attribute__((constructor)) static void rsaKeyMake(void)   // before the first test, for all: seconds under valgrind
 {
-  if (rsaKeyP == NULL)
-  {
-    rsaKeyP = EVP_RSA_gen(2048);
-    atexit(rsaKeyFree);
-  }
-  return rsaKeyP;
+  rsaKeyP = EVP_RSA_gen(2048);
+  atexit(rsaKeyFree);
 }
 
 static char* base64url(const unsigned char* bytes, int len)
@@ -409,7 +405,7 @@ char* jwkSet(const char* kid)
   BIGNUM*       nP = NULL;
   unsigned char n[256];
 
-  EVP_PKEY_get_bn_param(rsaKey(), "n", &nP);
+  EVP_PKEY_get_bn_param(rsaKeyP, "n", &nP);
   int len = BN_bn2bin(nP, n);
   BN_free(nP);
   return format("{\"keys\":[{\"kty\":\"RSA\",\"use\":\"sig\",\"alg\":\"RS256\",\"kid\":\"%s\",\"n\":\"%s\",\"e\":\"AQAB\"}]}", kid, base64url(n, len));
@@ -423,7 +419,7 @@ char* jwsSign(const char* kid, const char* claims)
   size_t        sigLen = sizeof(sig);
   EVP_MD_CTX*   ctxP   = EVP_MD_CTX_new();
 
-  EVP_DigestSignInit(ctxP, NULL, EVP_sha256(), NULL, rsaKey());
+  EVP_DigestSignInit(ctxP, NULL, EVP_sha256(), NULL, rsaKeyP);
   EVP_DigestSign(ctxP, sig, &sigLen, (unsigned char*) input, strlen(input));
   EVP_MD_CTX_free(ctxP);
   return format("%s.%s", input, base64url(sig, sigLen));
