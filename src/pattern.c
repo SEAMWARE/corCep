@@ -35,6 +35,7 @@
 //
 // A rule's state survives a reload of the rules if its 'when' is the same; a changed 'when' starts afresh.
 //
+#include <limits.h>                              // INT_MAX
 #include <stdlib.h>                              // calloc, free, malloc
 #include <string.h>                              // strcmp, strdup, memmove
 #include <stdio.h>                               // snprintf
@@ -452,7 +453,7 @@ static bool feedSeq(State* sP, CepRule* ruleP, Part* pP, int ev, long long now)
   {
     Partial* mP = &pP->partialV[ix];
 
-    if (ruleP->stepV[mP->step] != ev)
+    if ((mP->step >= ruleP->steps) || (ruleP->stepV[mP->step] != ev))   // a step beyond: only a state file's
       continue;
 
     if (++mP->step == ruleP->steps)
@@ -1251,7 +1252,7 @@ int patternsLoad(CepPatterns* psP, CorNode* topP, long long nowMono, long long n
         CorNode* stepP  = (startP != NULL) ? startP->next : NULL;
         CorNode* seenP  = (stepP  != NULL) ? stepP->next  : NULL;
 
-        if ((seenP == NULL) || (startP->type != CorInt) || (stepP->type != CorInt) || (seenP->type != CorString))
+        if ((seenP == NULL) || (startP->type != CorInt) || (stepP->type != CorInt) || (stepP->value.i < 0) || (stepP->value.i > INT_MAX) || (seenP->type != CorString))
           continue;
         pP->partialV[pP->partials].start = startP->value.i + toMono;
         pP->partialV[pP->partials].step  = (int) stepP->value.i;
@@ -1265,11 +1266,15 @@ int patternsLoad(CepPatterns* psP, CorNode* topP, long long nowMono, long long n
         int times = 0;
         for (CorNode* tP = tV->value.head; tP != NULL; tP = tP->next)
           ++times;
-        pP->timeV = malloc(times * sizeof(long long));   // feedRepeat makes room for 'min' when it needs it
+        if (pP->timeV != NULL)                   // a partition twice in the file: the last one's times
+          free(pP->timeV);
+        pP->times   = 0;
+        pP->timeCap = 0;
+        pP->timeV   = malloc(times * sizeof(long long));   // feedRepeat makes room for 'min' when it needs it
         if (pP->timeV != NULL)
           pP->timeCap = times;
         for (CorNode* tP = tV->value.head; (tP != NULL) && (pP->timeV != NULL); tP = tP->next)
-          pP->timeV[pP->times++] = (long long) numberOf(tP) + toMono;
+          pP->timeV[pP->times++] = ((tP->type == CorInt) ? tP->value.i : 0) + toMono;
       }
 
       long long absentAt  = longOf(oP, "absentAt");
