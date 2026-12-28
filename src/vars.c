@@ -194,6 +194,24 @@ void varsKeep(CepVars* vP, CepRules* rulesP)
 
 // -----------------------------------------------------------------------------
 //
+// lastDot - the last '.' of a name, NULL: none. An event's name may have some of its own (an attribute's URI), what
+// is asked of it has not
+//
+static const char* lastDot(const char* name, int len)
+{
+  for (int ix = len - 1; ix >= 0; ix--)
+  {
+    if (name[ix] == '.')
+      return &name[ix];
+  }
+
+  return NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // varNameCheck - one name, between ${ and }: true if the rule can give it a value
 //
 static bool varNameCheck(CepRule* ruleP, const char* name, int len, char* why, int whyLen)
@@ -201,7 +219,7 @@ static bool varNameCheck(CepRule* ruleP, const char* name, int len, char* why, i
   if ((len == 6) && (strncmp(name, "entity", 6) == 0))
     return true;
 
-  const char* dot = memchr(name, '.', len);
+  const char* dot = lastDot(name, len);
   if (dot == NULL)
   {
     snprintf(why, whyLen, "'${%.*s}' - ${entity}, or ${<event>.entity|value|avg|min|max|sum|count}", len, name);
@@ -326,12 +344,12 @@ static const char* varValue(VarCtx* cP, const char* name, int len, char* why, in
     return t;
   }
 
-  const char* dot   = memchr(name, '.', len);
+  const char* dot   = lastDot(name, len);
   int         evLen = dot - name;
-  char        event[256];
+  char*       event = corAlloc(cP->allocP, evLen + 1);
   char        field[16];
 
-  snprintf(event, sizeof(event), "%.*s", evLen, name);
+  snprintf(event, evLen + 1, "%.*s", evLen, name);
   snprintf(field, sizeof(field), "%.*s", len - evLen - 1, dot + 1);
 
   const char* key = (cP->ruleP->partitioned && (cP->entity != NULL)) ? cP->entity : "";
