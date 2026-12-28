@@ -64,6 +64,7 @@ int queueMax = 10000;                            // --queue-max: event notificat
 #define QUEUE_BYTES_MAX  (64LL * 1024 * 1024)    // their bodies, at most
 
 static CepRules*        rules      = NULL;       // the generation running
+static bool             rulesRead  = false;      // ... read from the broker; false: the empty one, till a read works - what --state had waits
 static CepPatterns*     patterns   = NULL;       // the patterns' state of the tenant at work (tenantEnter) - the host's clock
 static CepVars*         vars       = NULL;       // its events' latest values, for ${...} (vars.c)
 static bool             stateDirty = false;      // the patterns' state changed since --state was last written
@@ -1302,7 +1303,12 @@ CorNode* steppersSave(CorAlloc* aP, long long nowMono, long long nowWall)
   long long toWall = nowWall - nowMono;
   CorNode*  vP     = corTreeArray(aP, "steps");
 
-  for (Stepper* sP = stepperList; sP != NULL; sP = sP->next)
+  //
+  // The ones running, and the ones read back that still wait for their rules
+  //
+  bool pending = (stepperList == NULL);
+
+  for (Stepper* sP = pending ? stepperPending : stepperList; sP != NULL; )
   {
     CorNode* oP = corTreeObject(aP, NULL);
     CorNode* tV = corTreeArray(aP, "targets");
@@ -1322,6 +1328,13 @@ CorNode* steppersSave(CorAlloc* aP, long long nowMono, long long nowWall)
     }
     corTreeChildAdd(oP, tV);
     corTreeChildAdd(vP, oP);
+
+    sP = sP->next;
+    if ((sP == NULL) && (pending == false))
+    {
+      pending = true;
+      sP      = stepperPending;
+    }
   }
 
   return vP;
@@ -1577,7 +1590,8 @@ static void rulesReload(void)
         exit(1);
       }
     }
-    tenantsAdopt();
+    if (rulesRead)
+      tenantsAdopt();
 
     logLine("the rules not read - the %d running kept; read again in %lld s", rules->rules, reloadAfterMs / 1000);
     return;
@@ -1587,7 +1601,8 @@ static void rulesReload(void)
   if (watchesApply(newP) == true)
     reloadAfterMs = 0;
   rulesFree(rules);
-  rules = newP;
+  rules     = newP;
+  rulesRead = true;
   tenantsAdopt();
   stateDirty = true;
 
@@ -1651,7 +1666,8 @@ static void engineFree(CorAlloc* allocP)
 {
   if (rules != NULL)
     rulesFree(rules);
-  rules = NULL;
+  rules     = NULL;
+  rulesRead = false;
 
   tenantsFree();                                 // every tenant's patterns and vars
   patterns = NULL;
@@ -1778,7 +1794,7 @@ void engineRun(void)
     if ((cep.tenants == NULL) && (now - refreshedAt >= TENANTS_REFRESH_MS))
     {
       refreshedAt = now;
-      if (tenantsRefresh(rules, now) > 0)
+      if (tenantsRefresh(rulesRead ? rules : NULL, now) > 0)
         watchesApply(rules);
     }
 
