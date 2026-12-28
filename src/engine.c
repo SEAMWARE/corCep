@@ -449,6 +449,7 @@ typedef struct Stepper
   char*            tenant;                       // where it runs - its rule's event's tenant ("" the default)
   char*            key;                          // the partition (the event's entity, "" - the rule is not partitioned)
   int              untilSub;                     // the subscription of the 'until' event (stable across reloads), -1: none
+  bool             untilOne;                     // the 'until' event names its entity: it stops the step in every partition
   char*            attribute;
   double           by, min, max;
   bool             hasMin, hasMax;
@@ -557,7 +558,7 @@ static void steppersDrop(const StepperKey* kP)
     else if (kP->ruleId != NULL)
       drop = (strcmp(sP->ruleId, kP->ruleId) == 0) && (strcmp(sP->key, kP->key) == 0) && (strcmp(sP->attribute, kP->attribute) == 0);
     else
-      drop = (sP->untilSub == kP->untilSub) && ((sP->key[0] == 0) || (strcmp(sP->key, kP->entity) == 0));
+      drop = (sP->untilSub == kP->untilSub) && (sP->untilOne || (sP->key[0] == 0) || (strcmp(sP->key, kP->entity) == 0));
 
     if (drop)
     {
@@ -567,6 +568,20 @@ static void steppersDrop(const StepperKey* kP)
     else
       prevPP = &sP->next;
   }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// untilSet - the event that stops a step, as its rule's action <aP> says
+//
+static void untilSet(Stepper* sP, CepRule* ruleP, CepAction* aP)
+{
+  CepEvent* evP = (aP->until >= 0) ? &ruleP->untilV[aP->until] : NULL;
+
+  sP->untilSub = ((evP != NULL) && (rules != NULL)) ? rules->watchV[evP->watch].sub : -1;
+  sP->untilOne = (evP != NULL) && (evP->entity != NULL);
 }
 
 
@@ -621,7 +636,7 @@ static bool stepperStart(CorAlloc* allocP, CepRule* ruleP, CepAction* aP, const 
 
   long long now = workAt;                        // the event's time: its 'until', if waiting already, comes after the first step
 
-  sP->untilSub  = ((aP->until >= 0) && (rules != NULL)) ? rules->watchV[ruleP->untilV[aP->until].watch].sub : -1;
+  untilSet(sP, ruleP, aP);
   sP->by        = aP->by;
   sP->min       = aP->min;
   sP->max       = aP->max;
@@ -1243,11 +1258,8 @@ static void eventHandle(CorAlloc* allocP, int sub, const char* tenant, char* bod
     if ((idP == NULL) || (idP->type != CorString) || (corTreeLookup(eP, wP->attribute) == NULL))
       continue;
 
-    if (rules->watchV[n].sub >= 0)                                          // an 'until' event stops its steps
-    {
-      StepperKey until = { NULL, tenantNow(), NULL, NULL, rules->watchV[n].sub, idP->value.s };
-      steppersDrop(&until);
-    }
+    StepperKey until = { NULL, tenantNow(), NULL, NULL, sub, idP->value.s };   // an 'until' event stops its steps
+    steppersDrop(&until);
 
     CorNode* vP = corTreeLookup(eP, wP->attribute);                       // keyValues: the value itself
     double   v  = 0;
@@ -1415,7 +1427,7 @@ static void steppersAdopt(void)
       continue;
     }
 
-    sP->untilSub = (aP->until >= 0) ? rules->watchV[ruleP->untilV[aP->until].watch].sub : -1;
+    untilSet(sP, ruleP, aP);
     sP->by       = aP->by;
     sP->min      = aP->min;
     sP->max      = aP->max;

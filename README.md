@@ -410,7 +410,8 @@ way round, each on its own.
 | `for` | an ISO 8601 duration, default `PT30S`: the step stops after it, whatever else - a lost `release` cannot run it for ever |
 
 `until` names an event of the rule's `events` that is NOT in its pattern (an event of the pattern would fire the
-rule again): when it comes, the step stops where it is. The rule firing again while its step runs starts the step
+rule again): when it comes, the step stops where it is - an `until` on an `entity` of its own stops the rule's steps
+whatever entity started them, one on a `type` the step its own entity started. The rule firing again while its step runs starts the step
 over from the targets' values then - one step per rule, target and attribute. The log says when and why a step
 stops: `step of level stopped - at its bound`, `- its time limit`.
 
