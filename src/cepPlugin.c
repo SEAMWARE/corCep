@@ -119,7 +119,8 @@ static void* engineMain(void* arg)
     if (cepStopping)
       return NULL;
 
-    usleep(waitMs * 1000);
+    for (int ms = 0; (ms < waitMs) && (cepStopping == 0); ms += 50)   // a close does not wait for the next try
+      usleep(50 * 1000);
     if (waitMs < 5000)
       waitMs *= 2;
   }
