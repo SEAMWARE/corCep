@@ -19,7 +19,8 @@
 //
 #include <stdio.h>                               // snprintf
 #include <stdlib.h>                              // calloc, realloc, free
-#include <string.h>                              // strcmp, strdup, strchr
+#include <string.h>                              // strcmp, strdup, strsep
+#include <strings.h>                             // strcasecmp
 
 #include "corAlloc/corAllocBufferInit.h"         // corAllocBufferInit
 #include "corAlloc/corAllocBufferReset.h"        // corAllocBufferReset
@@ -80,7 +81,7 @@ CepTenant* tenantOf(const char* name)
 //
 static CepTenant* tenantAdd(const char* name, CepRules* rulesP, long long now)
 {
-  if ((cep.single == false) && (cep.rulesTenant != NULL) && (strcmp(name, cep.rulesTenant) == 0))
+  if ((cep.single == false) && (cep.rulesTenant != NULL) && (strcasecmp(name, cep.rulesTenant) == 0))
     return NULL;                                 // the rules' own tenant is never a data tenant (--tenant T: it is the only one)
 
   if (tenants == tenantMax)
