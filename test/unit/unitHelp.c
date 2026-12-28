@@ -4,23 +4,33 @@
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
 //
+#include <arpa/inet.h>                           // htonl
 #include <dirent.h>                              // opendir, readdir
+#include <netinet/in.h>                          // sockaddr_in
 #include <pthread.h>                             // pthread_mutex_lock
 #include <stdarg.h>                              // va_list
 #include <stdio.h>                               // snprintf, vsnprintf
 #include <stdlib.h>                              // mkdtemp, atexit
 #include <string.h>                              // strlen, strstr
-#include <unistd.h>                              // unlink, rmdir
+#include <sys/socket.h>                          // socket, bind, getsockname
+#include <time.h>                                // nanosleep
+#include <unistd.h>                              // unlink, rmdir, close
+
+#include <openssl/bn.h>                          // BN_*
+#include <openssl/evp.h>                         // EVP_*
+#include <openssl/rsa.h>                         // EVP_RSA_gen
 
 #include "corAlloc/corAlloc.h"                   // corAlloc
 #include "corAlloc/corAllocBufferInit.h"         // corAllocBufferInit
 #include "corAlloc/corAllocBufferReset.h"        // corAllocBufferReset
 #include "corAlloc/corAllocStrdup.h"             // corAllocStrdup
+#include "corHttp/CorHttp.h"                     // corHttp*
 #include "corJson/CorJson.h"                     // CorJson
 #include "corJson/corJsonCreate.h"               // corJsonCreate
 #include "corJson/corJsonParse.h"                // corJsonParse
 #include "corJson/corJsonRender.h"               // corJsonRender
 #include "corJson/corJsonRenderSize.h"           // corJsonRenderSize
+#include "corRest/corRestClient.h"               // corRestClient*
 
 #include "unitHelp.h"
 
@@ -218,4 +228,210 @@ char* format(const char* fmt, ...)
   va_end(args);
 
   return out;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// httpStart, httpRequest, httpRequests, httpStop -
+//
+static CorHttpServer   httpServer;
+static pthread_t       httpTid;
+static HttpAnswer      httpAnswer;
+static pthread_mutex_t httpMutex = PTHREAD_MUTEX_INITIALIZER;
+static char*           requestV[1000];
+static int             requests = 0;
+
+static void httpCb(CorHttpConn* connP)
+{
+  const char* tenant = corHttpHeader(connP, "NGSILD-Tenant");
+  const char* auth   = corHttpHeader(connP, "Authorization");
+  int         size   = connP->method.len + connP->path.len + connP->query.len + connP->body.len + ((tenant != NULL) ? strlen(tenant) : 1) + ((auth != NULL) ? strlen(auth) : 1) + 6;
+  char*       line   = malloc(size);
+  int         status = 200;
+
+  snprintf(line, size, "%.*s %.*s%s%.*s %s %s %.*s", connP->method.len, connP->method.s, connP->path.len, connP->path.s, (connP->query.len > 0) ? "?" : "",
+           connP->query.len, connP->query.s, (tenant != NULL) ? tenant : "-", (auth != NULL) ? auth : "-", connP->body.len, (connP->body.len > 0) ? connP->body.s : "");
+
+  pthread_mutex_lock(&httpMutex);
+  if (requests < 1000)
+    requestV[requests++] = line;
+  pthread_mutex_unlock(&httpMutex);
+
+  const char* answer = httpAnswer(line, &status);
+  corHttpResponseStatus(connP, status);
+  if (answer != NULL)
+    corHttpResponseBody(connP, (char*) answer, strlen(answer));
+}
+
+static void* httpServe(void* arg)
+{
+  corHttpServe(&httpServer);
+  return arg;
+}
+
+static int portOf(int fd)
+{
+  struct sockaddr_in sa;
+  socklen_t          len = sizeof(sa);
+
+  getsockname(fd, (struct sockaddr*) &sa, &len);
+  return ntohs(sa.sin_port);
+}
+
+char* httpStart(HttpAnswer answer)
+{
+  httpAnswer = answer;
+  if ((corHttpInit(&httpServer, 0, 16, httpCb) != CorHttpOk) || (pthread_create(&httpTid, NULL, httpServe, NULL) != 0))
+    abort();
+  return format("http://127.0.0.1:%d", portOf(httpServer.listenFd));
+}
+
+const char* httpRequest(int ix)
+{
+  pthread_mutex_lock(&httpMutex);
+  const char* line = (ix < requests) ? requestV[ix] : NULL;
+  pthread_mutex_unlock(&httpMutex);
+  return line;
+}
+
+int httpRequests(void)
+{
+  pthread_mutex_lock(&httpMutex);
+  int n = requests;
+  pthread_mutex_unlock(&httpMutex);
+  return n;
+}
+
+void httpStop(void)
+{
+  corHttpStop(&httpServer);
+  pthread_join(httpTid, NULL);
+  corHttpRelease(&httpServer);
+  for (int ix = 0; ix < requests; ix++)
+    free(requestV[ix]);
+  requests = 0;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// httpPost, freePort, await -
+//
+int httpPost(int port, const char* path, const char* body)
+{
+  CorRestKeyValue     header = { (char*) "Content-Type", (char*) "application/json" };
+  CorRestClientMulti* multiP = corRestClientMultiCreate(1);
+
+  corRestClientMultiAdd(multiP, CorVerbPost, format("http://127.0.0.1:%d%s", port, path), &header, 1, (char*) body, strlen(body), NULL, NULL);
+  corRestClientMultiPerform(multiP, 5000);
+  CorRestClientResponse* rP     = corRestClientMultiResponse(multiP, 0);
+  int                    status = (rP != NULL) ? rP->statusCode : 0;
+  corRestClientMultiDestroy(multiP);
+  return status;
+}
+
+int freePort(void)
+{
+  int                fd = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in sa;
+
+  memset(&sa, 0, sizeof(sa));
+  sa.sin_family      = AF_INET;
+  sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (bind(fd, (struct sockaddr*) &sa, sizeof(sa)) != 0)
+    abort();
+  int port = portOf(fd);
+  close(fd);
+  return port;
+}
+
+bool await(bool (*fn)(void))
+{
+  struct timespec ms10 = { 0, 10000000 };
+
+  for (int ix = 0; ix < 500; ix++)
+  {
+    if (fn() == true)
+      return true;
+    nanosleep(&ms10, NULL);
+  }
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// jwkSet, jwsSign, fileSet -
+//
+static EVP_PKEY* rsaKeyP = NULL;
+
+static void rsaKeyFree(void)
+{
+  EVP_PKEY_free(rsaKeyP);
+}
+
+static EVP_PKEY* rsaKey(void)
+{
+  if (rsaKeyP == NULL)
+  {
+    rsaKeyP = EVP_RSA_gen(2048);
+    atexit(rsaKeyFree);
+  }
+  return rsaKeyP;
+}
+
+static char* base64url(const unsigned char* bytes, int len)
+{
+  static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  char*             out   = corAlloc(testAlloc(), len * 2 + 4);
+  char*             p     = out;
+
+  for (int ix = 0; ix < len; ix += 3)
+  {
+    unsigned v = bytes[ix] << 16;
+    if (ix + 1 < len) v |= bytes[ix + 1] << 8;
+    if (ix + 2 < len) v |= bytes[ix + 2];
+    *p++ = b64[v >> 18];
+    *p++ = b64[(v >> 12) & 63];
+    if (ix + 1 < len) *p++ = b64[(v >> 6) & 63];
+    if (ix + 2 < len) *p++ = b64[v & 63];
+  }
+  *p = 0;
+  return out;
+}
+
+char* jwkSet(const char* kid)
+{
+  BIGNUM*       nP = NULL;
+  unsigned char n[256];
+
+  EVP_PKEY_get_bn_param(rsaKey(), "n", &nP);
+  int len = BN_bn2bin(nP, n);
+  BN_free(nP);
+  return format("{\"keys\":[{\"kty\":\"RSA\",\"use\":\"sig\",\"alg\":\"RS256\",\"kid\":\"%s\",\"n\":\"%s\",\"e\":\"AQAB\"}]}", kid, base64url(n, len));
+}
+
+char* jwsSign(const char* kid, const char* claims)
+{
+  char*         header = format("{\"alg\":\"RS256\",\"kid\":\"%s\"}", kid);
+  char*         input  = format("%s.%s", base64url((unsigned char*) header, strlen(header)), base64url((const unsigned char*) claims, strlen(claims)));
+  unsigned char sig[256];
+  size_t        sigLen = sizeof(sig);
+  EVP_MD_CTX*   ctxP   = EVP_MD_CTX_new();
+
+  EVP_DigestSignInit(ctxP, NULL, EVP_sha256(), NULL, rsaKey());
+  EVP_DigestSign(ctxP, sig, &sigLen, (unsigned char*) input, strlen(input));
+  EVP_MD_CTX_free(ctxP);
+  return format("%s.%s", input, base64url(sig, sigLen));
+}
+
+void fileSet(const char* path, const char* content)
+{
+  FILE* fP = fopen(path, "w");
+  fputs(content, fP);
+  fclose(fP);
 }
