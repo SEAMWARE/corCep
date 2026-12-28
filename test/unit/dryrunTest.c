@@ -253,6 +253,8 @@ static int may(const char* token, char* detail, int detailLen)
   return status;
 }
 
+#define TOKEN(claims) format("bearer   %s", jwsSign("k1", "{\"exp\":4000000000" claims "}"))
+
 COR_TEST(whoMay)
 {
   char  why[600];
@@ -268,7 +270,6 @@ COR_TEST(whoMay)
   COR_CHECK(dryRunInit(keys, "", "", "realm.roles", "editor", why, sizeof(why)));
   COR_CHECK(logHas(format("/dry-run on: 1 key from %s, role 'editor' in 'realm.roles'", keys)));
 
-  #define TOKEN(claims) format("bearer   %s", jwsSign("k1", "{\"exp\":4000000000" claims "}"))
   COR_CHECK_INT(may(NULL, why, sizeof(why)), 401);
   COR_CHECK_INT(may("Basic eDp5", why, sizeof(why)), 401);
   COR_CHECK_STR(why, "no bearer token - Authorization: Bearer <token>");
@@ -284,9 +285,18 @@ COR_TEST(whoMay)
   COR_CHECK_INT(may(TOKEN(",\"rule\":\"r\",\"realm\":{\"roles\":\"editor\"}"), why, sizeof(why)), 401);
   COR_CHECK_STR(why, "the token: a rule's signature, not an access token");
 
-  //
-  // A key not known: the set fetched again at once
-  //
+  keysStop();
+}
+
+COR_TEST(keyNotKnown)                            // the set fetched again at once
+{
+  char  why[600];
+  char* keys = tmpPath("jwks");
+
+  corHttpHeaderMock = header;
+  fileSet(keys, jwkSet("k1"));
+  COR_CHECK(keysInit(keys, NULL, 1000, why, sizeof(why)));
+  COR_CHECK(dryRunInit(keys, "", "", "realm.roles", "editor", why, sizeof(why)));
   fileSet(keys, jwkSet("k2"));
   COR_CHECK_INT(may(format("Bearer %s", jwsSign("k2", "{\"exp\":4000000000,\"realm\":{\"roles\":\"editor\"}}")), why, sizeof(why)), 401);
   for (int ix = 0; (ix < 100) && (may(authorization, why, sizeof(why)) != 0); ix++)

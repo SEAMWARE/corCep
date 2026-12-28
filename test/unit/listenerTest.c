@@ -7,7 +7,8 @@
 // The notification port: what is taken, what is refused
 //
 #include <stdio.h>                               // snprintf
-#include <string.h>                              // strcpy
+#include <stdlib.h>                              // atoi
+#include <string.h>                              // strcpy, strrchr
 
 #include "corBase/corUnitTest.h"                 // COR_TEST, COR_CHECK*
 
@@ -50,9 +51,12 @@ COR_TEST(notOpened)
   logCatch();
   cep.port = freePort();
   pthread_createMock = noThread;
-  COR_CHECK(listenerStart() == false);           // the port is open all the same
+  COR_CHECK(listenerStart() == false);
   COR_CHECK(logHas("the listener: no thread"));
   pthread_createMock = NULL;
+
+  cep.port = atoi(strrchr(httpStart(NULL), ':') + 1);   // taken
   COR_CHECK(listenerStart() == false);
+  httpStop();
   COR_CHECK(logHas(format("the listener: port %d could not be opened", cep.port)));
 }

@@ -166,6 +166,8 @@ COR_TEST(dottedAndLongNames)
   varsFree(vP);
 }
 
+static void fires(CepRule* ruleP, const char* entity, void* ctx) { (void) ruleP; (void) entity; (void) ctx; }
+
 COR_TEST(aggregates)
 {
   CepRules*    rP  = ruleOf("{\"window\":\"t\",\"for\":\"PT1M\",\"avg\":{\"gt\":1}}", SET("\"${t.avg}\""));
@@ -178,7 +180,7 @@ COR_TEST(aggregates)
   COR_CHECK(varsAction(testAlloc(), vP, psP, &rP->ruleV[0], "o1", &rP->ruleV[0].actionV[0], &out, reason, sizeof(reason)) == false);
   COR_CHECK_STR(reason, "${t} - the window has no value");
   patternsAdopt(psP, rP, 0);
-  patternsEvent(psP, rP, 0, "o1", &v, 0, (CepFireFn) __real_strdup, NULL);
+  patternsEvent(psP, rP, 0, "o1", &v, 0, fires, NULL);
   COR_CHECK(varsAction(testAlloc(), vP, psP, &rP->ruleV[0], "o1", &rP->ruleV[0].actionV[0], &out, reason, sizeof(reason)));
   COR_CHECK_STR(text(out.set), "{\"text\":2.5}");
   patternsFree(psP);
