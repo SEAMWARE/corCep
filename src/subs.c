@@ -74,12 +74,10 @@ static bool subCreate(CorAlloc* allocP, const char* id, const char* entity, cons
   CorNode* selP      = corTreeObject(allocP, NULL);
   CorNode* notifP    = corTreeObject(allocP, "notification");
   CorNode* endpointP = corTreeObject(allocP, "endpoint");
-  char     uri[1024];
-  char     description[512];
 
-  snprintf(uri, sizeof(uri), "%s/notify/%s/%s", cep.notifyBase, cep.secret, which);
-  snprintf(description, sizeof(description), "corCep: %s %s%s%s", (entity != NULL) ? entity : type, (attribute != NULL) ? attribute : "(the rules)",
-           (q != NULL) ? " where " : "", (q != NULL) ? q : "");
+  char* uri         = strJoin(allocP, cep.notifyBase, "/notify/", cep.secret, "/", which, NULL);
+  char* description = strJoin(allocP, "corCep: ", (entity != NULL) ? entity : type, " ", (attribute != NULL) ? attribute : "(the rules)",
+                              (q != NULL) ? " where " : "", (q != NULL) ? q : "", NULL);
 
   corTreeChildAdd(subP, corTreeString(allocP, "id", id));
   corTreeChildAdd(subP, corTreeString(allocP, "type", "Subscription"));
@@ -301,10 +299,10 @@ bool subsRenew(void)
 //
 // watchKey -
 //
-static void watchKey(CepWatch* wP, char* key, int keyLen)
+static char* watchKey(CorAlloc* allocP, CepWatch* wP)
 {
-  snprintf(key, keyLen, "%s%s|%s|%s", (wP->entity != NULL) ? "id:" : "type:", (wP->entity != NULL) ? wP->entity : wP->type, wP->attribute,
-           (wP->q != NULL) ? wP->q : "");
+  return strJoin(allocP, (wP->entity != NULL) ? "id:" : "type:", (wP->entity != NULL) ? wP->entity : wP->type, "|", wP->attribute, "|",
+                 (wP->q != NULL) ? wP->q : "", NULL);
 }
 
 
@@ -401,10 +399,9 @@ bool subsApply(CepRules* rulesP)
   for (int n = 0; n < rulesP->watches; n++)
   {
     CepWatch* wP = &rulesP->watchV[n];
-    char      key[1024];
+    char*     key = watchKey(&alloc, wP);
     int       ix;
 
-    watchKey(wP, key, sizeof(key));
     for (ix = 0; ix < subN; ix++)
     {
       if (strcmp(subV[ix].key, key) == 0)
@@ -429,6 +426,12 @@ bool subsApply(CepRules* rulesP)
       }
       memset(&subV[subN], 0, sizeof(Sub));
       subV[subN].key = strdup(key);
+      if (subV[subN].key == NULL)
+      {
+        wP->sub = -1;
+        ok      = false;
+        continue;
+      }
       subV[subN].no  = nextNo++;
       ++subN;
     }
