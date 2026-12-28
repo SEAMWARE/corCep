@@ -583,6 +583,12 @@ static bool patternParse(CorAlloc* allocP, CorNode* patternP, CepRule* ruleP, Ce
       return false;
     }
 
+    if ((ruleP->kind == CepPatternAll) && (ruleP->steps > 64))   // 'all' keeps the steps matched as the bits of one number
+    {
+      snprintf(why, whyLen, "'%s' - 64 steps at most", kind);
+      return false;
+    }
+
     if (ruleP->kind == CepPatternRepeat)
     {
       if ((minP == NULL) || (minP->type != CorInt) || (minP->value.i < 2) || (minP->value.i > 1000))

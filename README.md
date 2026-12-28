@@ -247,7 +247,7 @@ them; without that, the rules run in the default tenant only.
 |---|---|
 | `{ "any": [ "a", "b" ] }` | on each `a` and each `b` |
 | `{ "seq": [ "press", "press" ], "within": "PT0.5S" }` | when the steps come in this order, the last within 0.5 s of the first - a double press |
-| `{ "all": [ "door", "here" ], "within": "PT1M" }` | when each step has come, in any order, within 1 min |
+| `{ "all": [ "door", "here" ], "within": "PT1M" }` | when each step has come, in any order, within 1 min - 2 to 64 steps |
 | `{ "repeat": "press", "min": 3, "within": "PT2S" }` | at the 3rd press within 2 s |
 | `{ "absent": "motion", "for": "PT10M" }` | when no `motion` has come for 10 min - once, until the next `motion`; the time counts from the start too |
 | `{ "absent": "moving", "for": "PT3M", "after": "still" }` | 3 min after a `still`, unless a `moving` came in between - `still` starts the time (again), `moving` clears it; once, until the next `still`; not at the start. See below |
