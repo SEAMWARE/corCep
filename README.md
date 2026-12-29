@@ -63,7 +63,8 @@ coraine's own build.
 ### Tests, in both forms
 
 ```
-make functest           # the standalone corCep, against a broker on 127.0.0.1:1026
+make unit               # the unit tests: no broker
+make functest           # the standalone corCep, against a broker of its own (a coraine container, port 4062)
 make functest-plugin    # the same tests, cep.so in a coraine of its own (port 4072, CEP_CORAINE=..., CEP_SEAMWARE_PLUGINS=...)
 make functest-both      # one, then the other
 make valgrind           # the standalone under valgrind
@@ -810,8 +811,15 @@ corCep without it - and without corNgsild, corJsonld and corHash (137 KB of a 39
 ## Test
 
 ```
-make functest
+make unit                       # every source file's decisions, no broker - seconds; T=<text>: the tests with it in their names
+make unit-san                   # with AddressSanitizer and UndefinedBehaviorSanitizer
+make unit-valgrind              # under valgrind
+make functest                   # corCep and a broker
 ```
+
+The unit tests, `test/unit/<file>Test.c`, one file for each of `src/`, in plain C (corBase's `corUnitTest.h`; each test
+a process of its own): bad rules, the patterns' and the schedules' times, tokens and keys, the sender's retries, state
+files that cannot be read or written, no memory, no thread. `test/unit/mocks.h` names the functions a test can replace.
 
 The functional tests, `test/funcTests/cases/*.test`, run by corTest (the cor stack's test runner). `make functest`
 starts a broker for the run - a coraine container (`quay.io/seamware/coraine:0.7.0`, ramDB) on the host's
@@ -854,6 +862,9 @@ too (`test/funcTests/broker.sh up`), and makes its certificates, signing key, JW
 | `cep_pattern_left_out` | patterns that are not right, each with the reason |
 | `cep_target_group` | `type` + `q` sets the room's lights only; `toggle` on a group turns each light the other way |
 | `cep_paging` | past the broker's page of 1000: all 1203 Rule entities read, a group of 1100 lamps all set, a stale `corcep-*` after 1050 other subscriptions swept |
+| `cep_action_step_until_entity` | `until` on one named entity stops the steps of all; on a type, its own entity's |
+| `cep_subscription_retry` | a subscription answered 503 is asked for again, and its rule works then; 400: not again |
+| `cep_options_refused` | the command line: options that do not go together, or name what is not there - exit 1, and why |
 | `cep_action_step` | `step` while held; `until` (the release) stops it; held on, it stops at `max`; `for` stops it |
 | `cep_rule_if` | `if` not holding: not fired, logged; holding: fired |
 | `cep_rule_if_groups` | `all` with an `any` inside: the `all` stopped at its first not holding, the `any` holding by either member; `all` + `any` in one object left out |
@@ -870,8 +881,8 @@ too (`test/funcTests/broker.sh up`), and makes its certificates, signing key, JW
 The tests on patterns over time wait for events to be processed rather than sleep: a "sentinel" rule on the same
 event fires on every one, and corCep feeds every rule of an event, the patterns first, before the next event.
 
-CI (`.github/workflows/ci.yml`) builds corCep against the cor libs' main and runs the functional tests on every
-pull request.
+CI (`.github/workflows/ci.yml`) builds corCep against the cor libs' main on every pull request: the release build and
+its unit tests, then the unit and the functional tests on the coverage build, the coverage per file in its log.
 
 
 ### Valgrind
@@ -893,13 +904,38 @@ test/funcTests/broker.sh up
 make coverage           # coverage/index.html, line by line; a summary per file on the terminal
 ```
 
-corCep built with `--coverage` into `obj/coverage` (from scratch each time; `./corCep` is left as it is), the
-functional tests run on that binary, then gcovr (>= 8.3; `GCOVR=<path>`). It measures corCep's own `src/` - not the
-cor-libs it links, which stay uninstrumented sibling checkouts. A corCep a test kills with `kill -9` writes no
-counts.
+corCep and the unit tests built with `--coverage` into `obj/coverage` (from scratch each time; `./corCep` is left as it
+is), the unit tests and then the functional tests run on that build and counted together, then gcovr (>= 8.3;
+`GCOVR=<path>`). It measures corCep's own `src/` - not the cor-libs it links, which stay uninstrumented sibling
+checkouts. A corCep a test kills with `kill -9` writes no counts.
 
-2026-11-17, 47 tests: **88.3 % of the lines** (3277 of 3710), all 192 functions, 72.8 % of the branches. What is not
-run is mostly error handling: out of memory, the broker answering an error, start-up option errors.
+2026-12-28, 185 unit tests and 55 functional tests: **99.4 % of the lines** (4374 of 4399), all 237 functions, 91.7 % of
+the branches.
+
+| File | Lines run | |
+|---|---|---|
+| `author.c` | 157 of 158 | 99.4 % |
+| `broker.c` | 66 of 69 | 95.7 % |
+| `cepPlugin.c` | 127 of 127 | 100.0 % |
+| `corCep.c` | 98 of 106 | 92.5 % |
+| `dryrun.c` | 456 of 456 | 100.0 % |
+| `engine.c` | 848 of 850 | 99.8 % |
+| `keys.c` | 75 of 75 | 100.0 % |
+| `listener.c` | 31 of 33 | 93.9 % |
+| `pattern.c` | 582 of 586 | 99.3 % |
+| `rules.c` | 693 of 693 | 100.0 % |
+| `schedule.c` | 142 of 146 | 97.3 % |
+| `sender.c` | 210 of 210 | 100.0 % |
+| `state.c` | 124 of 125 | 99.2 % |
+| `subs.c` | 227 of 227 | 100.0 % |
+| `tenants.c` | 110 of 110 | 100.0 % |
+| `token.c` | 84 of 84 | 100.0 % |
+| `transportHttp.c` | 4 of 4 | 100.0 % |
+| `util.c` | 91 of 91 | 100.0 % |
+| `vars.c` | 249 of 249 | 100.0 % |
+
+Not run: what the C library or a cor-lib called there never answers (a request that can't be added to an empty list, the
+listener's loop returning), the ends of loops that always return inside, and an exit out of memory.
 
 ## License
 
