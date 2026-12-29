@@ -304,3 +304,89 @@ COR_TEST(keyNotKnown)                            // the set fetched again at onc
   COR_CHECK_INT(may(authorization, why, sizeof(why)), 0);
   keysStop();
 }
+
+
+
+// -----------------------------------------------------------------------------
+//
+// A request made to take the replay down
+//
+static int      qParses = 0;
+static LdQNode* qCounted(const char* q, CorAlloc* aP)
+{
+  ++qParses;
+  return __real_ldQParse(q, aP);
+}
+
+COR_TEST(qParsedOnce)
+{
+  char* list = "";
+  for (int ix = 0; ix < 500; ix++)
+    list = format("%s%s{\"at\":%d,\"entity\":\"d1\",\"type\":\"Door\",\"attribute\":\"open\",\"value\":0}", list, (ix == 0) ? "" : ",", ix);
+  ldQParseMock = qCounted;
+  COR_CHECK_STR(fires(format("{\"rules\":[" RULE("r", "\"open\"", "", SET) "]," START ",\"events\":[%s]}", list)), "[]");
+  COR_CHECK_INT(qParses, 1);
+}
+
+COR_TEST(nestedParentheses)
+{
+  char* deep = format("%sa==1%s", repeat("(", 200000), repeat(")", 200000));
+
+  COR_CHECK_STR(fires(format("{\"rules\":[{\"id\":\"r\",\"when\":{\"json\":{\"type\":\"Door\",\"attribute\":\"open\",\"where\":\"%s\"}},"
+                             "\"then\":{\"json\":[" SET "]}}]," START ",\"events\":[" AT0("open") "]}", deep)), "[]");
+}
+
+COR_TEST(largeAnswer)
+{
+  char* mb   = repeat("0123456789abcdef", 64 * 1024);
+  char* list = "";
+  for (int ix = 0; ix < 40; ix++)
+    list = format("%s%s{\"at\":%d,\"entity\":\"d1\",\"type\":\"Door\",\"attribute\":\"open\",\"value\":1}", list, (ix == 0) ? "" : ",", ix);
+  const char* out = run(format("{\"rules\":[" RULE("r", "\"open\"", "", "{\"entity\":\"l1\",\"set\":{\"a\":\"%s\"}}") "]," START ",\"events\":[%s]}", mb, list));
+
+  COR_CHECK(strlen(out) < 20 * 1024 * 1024);
+  COR_CHECK(strstr(&out[strlen(out) - 40], "\"truncated\":true}") != NULL);
+
+  out = run(format("{\"rules\":[" RULE("r", "\"open\"", "", "%s{\"entity\":\"l1\",\"set\":{\"a\":\"${open.value}\"}}") "]," START ",\"events\":["
+                   "{\"at\":1,\"entity\":\"d1\",\"type\":\"Door\",\"attribute\":\"open\",\"value\":\"%s\"}]}",
+                   repeat("{\"entity\":\"l1\",\"set\":{\"a\":\"${open.value}\"}},", 39), mb));
+  COR_CHECK(strlen(out) < 20 * 1024 * 1024);     // one fire of 40 actions
+  COR_CHECK(strstr(&out[strlen(out) - 40], "\"truncated\":true}") != NULL);
+}
+
+COR_TEST(startOffsetsCut)
+{
+  static const char* const badV[] = { "2026-11-17T18:00:00+1:2", "2026-11-17T18:00:00+01:3", "2026-11-17T18:00:00+01", "2026-11-17T18:00:00+",
+                                      "2026-11-17T18:00:00+-1:-2", "2026-11-17T18:00:00+01:300" };
+  long long                ms;
+
+  for (int ix = 0; ix < 6; ix++)
+  {
+    char* s = strdup(badV[ix]);                  // the heap's end right after it
+    corUnitTestCheck(isoParse(s, &ms) == false, badV[ix], __FILE__, __LINE__);
+    free(s);
+  }
+}
+
+//
+// Entities and events that are no NGSI-LD: an attribute "id" or "type", one without its value - against each kind of q
+//
+COR_TEST(oddEntities)
+{
+  static const char* const qV[]     = { "open", "!open", "open==1", "open!=1", "open==\\\"x\\\"", "open~=\\\"x\\\"", "open==1..2", "open.unit==1", "open[a]==1", "id==\\\"d1\\\"", "type==\\\"Door\\\"", "open==1,2" };
+  static const char* const valueV[] = { "null", "[]", "{}", "[1,[2]]", "{\"type\":\"Property\"}", "{\"type\":\"Relationship\"}", "{\"type\":\"LanguageProperty\"}",
+                                        "{\"type\":\"LanguageProperty\",\"languageMap\":1}", "{\"type\":\"ListProperty\"}", "{\"type\":\"GeoProperty\",\"value\":{}}",
+                                        "{\"type\":\"Property\",\"value\":null}", "{\"type\":\"VocabProperty\"}", "{\"type\":\"JsonProperty\"}", "{\"type\":\"ListRelationship\",\"objectList\":1}" };
+  static const char* const attrV[]  = { "open", "id", "type", "" };
+
+  for (int qx = 0; qx < 12; qx++)
+    for (int vx = 0; vx < 14; vx++)
+      for (int ax = 0; ax < 4; ax++)
+      {
+        const char* out = run(format("{\"rules\":[{\"id\":\"r\",\"when\":{\"json\":{\"type\":\"Door\",\"attribute\":\"%s\",\"where\":\"%s\"}},\"then\":{\"json\":[" SET "]}}],"
+                                     START ",\"entities\":[{\"id\":\"d2\",\"type\":\"Door\",\"%s\":%s}],"
+                                     "\"events\":[{\"at\":0,\"entity\":\"d1\",\"type\":\"Door\",\"attribute\":\"%s\",\"value\":%s},"
+                                     "{\"at\":1,\"entity\":\"d2\",\"attribute\":\"%s\",\"value\":%s}]}", attrV[ax], qV[qx], attrV[ax], valueV[vx], attrV[ax], valueV[vx], attrV[ax], valueV[vx]));
+        COR_CHECK(strncmp(out, "{\"start\"", 8) == 0);
+      }
+}
