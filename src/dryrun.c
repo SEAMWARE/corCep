@@ -58,6 +58,7 @@
 #define DR_RULES_MAX    100
 #define DR_EVENTS_MAX   10000
 #define DR_FIRES_MAX    1000
+#define DR_FIRES_BYTES  (16 * 1024 * 1024)       // ... and the answer's size: the rest of the fires left out ("truncated")
 #define DR_FOR_MAX_MS   (31LL * 86400 * 1000)
 #define DR_FOR_DEFAULT  (3600LL * 1000)          // after the last event: an hour, for the deadlines (absent, windows)
 
@@ -285,8 +286,23 @@ typedef struct Dr
   DrEntity*     entitiesTail;
   CorNode*      firesP;
   int           fires;
+  long long     fireBytes;
   bool          truncated;
+  struct DrQ*   qList;                           // the q's of the rules, parsed
 } Dr;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// DrQ - a q of a rule, parsed once: it is matched against every entity, at every event
+//
+typedef struct DrQ
+{
+  struct DrQ*  next;
+  const char*  q;                                // the rule's own string: compared by address
+  LdQNode*     qP;                               // NULL: it does not parse
+} DrQ;
 
 
 
@@ -417,8 +433,20 @@ static bool qMatches(Dr* drP, DrEntity* dP, const char* q)
   if (q == NULL)
     return true;
 
-  LdQNode* qP = ldQParse(q, drP->aP);
-  return (qP != NULL) && ldEntityMatchQ(dP->nodeP, qP);
+  DrQ* xP = drP->qList;
+  while ((xP != NULL) && (xP->q != q))
+    xP = xP->next;
+
+  if (xP == NULL)
+  {
+    xP         = (DrQ*) corAlloc(drP->aP, sizeof(DrQ));
+    xP->q      = q;
+    xP->qP     = qNestedOk(q) ? ldQParse(q, drP->aP) : NULL;
+    xP->next   = drP->qList;
+    drP->qList = xP;
+  }
+
+  return (xP->qP != NULL) && ldEntityMatchQ(dP->nodeP, xP->qP);
 }
 
 
@@ -546,15 +574,32 @@ static CorNode* actionNode(Dr* drP, CepAction* aP)
     if (aP->q != NULL)
       corTreeChildAdd(objP, corTreeString(allocP, "q", aP->q));
 
+    LdQNode* qP = ((aP->q != NULL) && qNestedOk(aP->q)) ? ldQParse(aP->q, allocP) : NULL;   // not kept: it may be made from an event
+
     for (DrEntity* dP = drP->entities; dP != NULL; dP = dP->next)
     {
-      if (selects(dP, NULL, aP->type) && qMatches(drP, dP, aP->q))
+      if (selects(dP, NULL, aP->type) && ((aP->q == NULL) || ((qP != NULL) && ldEntityMatchQ(dP->nodeP, qP))))
         corTreeChildAdd(targP, corTreeString(allocP, NULL, dP->id));
     }
   }
 
   corTreeChildAdd(objP, targP);
   return objP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// answerAdd - into the answer: a fire, or an action of one
+//
+static void answerAdd(Dr* drP, CorNode* parentP, CorNode* nodeP)
+{
+  CorJson json;
+
+  corJsonCreate(&json, drP->aP);
+  drP->fireBytes += corJsonRenderSize(&json, nodeP);
+  corTreeChildAdd(parentP, nodeP);
 }
 
 
@@ -568,7 +613,7 @@ static void fireCb(CepRule* ruleP, const char* entity, void* ctx)
   Dr*       drP    = (Dr*) ctx;
   CorAlloc* allocP = drP->aP;
 
-  if (drP->fires >= DR_FIRES_MAX)
+  if ((drP->fires >= DR_FIRES_MAX) || (drP->fireBytes >= DR_FIRES_BYTES))
   {
     drP->truncated = true;
     return;
@@ -603,7 +648,7 @@ static void fireCb(CepRule* ruleP, const char* entity, void* ctx)
       {
         corTreeChildAdd(fP, corTreeBoolean(allocP, "fired", false));
         corTreeChildAdd(fP, corTreeString(allocP, "why", corAllocStrdup(allocP, why)));
-        corTreeChildAdd(drP->firesP, fP);
+        answerAdd(drP, drP->firesP, fP);
         return;
       }
 
@@ -618,6 +663,12 @@ static void fireCb(CepRule* ruleP, const char* entity, void* ctx)
   CorNode* actionsP = corTreeArray(allocP, "actions");
   for (int ix = first; ix < end; ix++)
   {
+    if (drP->fireBytes >= DR_FIRES_BYTES)
+    {
+      drP->truncated = true;
+      break;
+    }
+
     CepAction* aP = &ruleP->actionV[ix];
     CepAction  resolved;
     char       why[600];
@@ -626,14 +677,14 @@ static void fireCb(CepRule* ruleP, const char* entity, void* ctx)
     {
       CorNode* xP = corTreeObject(allocP, NULL);       // as corCep would: the action fails, the others run
       corTreeChildAdd(xP, corTreeString(allocP, "failed", corAllocStrdup(allocP, why)));
-      corTreeChildAdd(actionsP, xP);
+      answerAdd(drP, actionsP, xP);
       continue;
     }
-    corTreeChildAdd(actionsP, actionNode(drP, aP->vars ? &resolved : aP));
+    answerAdd(drP, actionsP, actionNode(drP, aP->vars ? &resolved : aP));
   }
 
   corTreeChildAdd(fP, corTreeBoolean(allocP, "fired", true));
-  corTreeChildAdd(fP, actionsP);
+  corTreeChildAdd(fP, actionsP);                 // counted, each
   corTreeChildAdd(drP->firesP, fP);
 }
 
@@ -686,6 +737,8 @@ static void eventFeed(Dr* drP, DrEvent* evP)
   if (number)
     v = (vP->type == CorInt) ? (double) vP->value.i : vP->value.f;
 
+  const char* valueJson = NULL;                  // once: a large value may be many rules'
+
   for (int n = 0; n < drP->rulesP->watches; n++)
   {
     CepWatch* wP = &drP->rulesP->watchV[n];
@@ -703,8 +756,11 @@ static void eventFeed(Dr* drP, DrEvent* evP)
 
       for (int ex = 0; ruleP->vars && (ex < ruleP->events); ex++)
       {
-        if ((ruleP->eventV[ex].watch == n) && (vP != NULL))
-          varsNote(drP->varsP, ruleP->id, ruleP->partitioned ? dP->id : "", ruleP->eventV[ex].name, dP->id, jsonText(drP->aP, vP));
+        if ((ruleP->eventV[ex].watch != n) || (vP == NULL))
+          continue;
+        if (valueJson == NULL)
+          valueJson = jsonText(drP->aP, vP);
+        varsNote(drP->varsP, ruleP->id, ruleP->partitioned ? dP->id : "", ruleP->eventV[ex].name, dP->id, valueJson);
       }
     }
 
@@ -771,9 +827,13 @@ static bool isoParse(const char* s, long long* msP)
   long long offsetS = 0;
   if ((*rest == '+') || (*rest == '-'))
   {
-    int h, m;
-    if (sscanf(rest + 1, "%2d:%2d", &h, &m) != 2)
-      return false;
+    for (int ix = 1; ix < 6; ix++)               // hh:mm, each of its characters there
+    {
+      if ((ix == 3) ? (rest[ix] != ':') : ((rest[ix] < '0') || (rest[ix] > '9')))
+        return false;
+    }
+    int h   = (rest[1] - '0') * 10 + rest[2] - '0';
+    int m   = (rest[4] - '0') * 10 + rest[5] - '0';
     offsetS = (h * 3600 + m * 60) * ((*rest == '+') ? 1 : -1);
     rest += 6;
   }

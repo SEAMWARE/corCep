@@ -305,3 +305,34 @@ COR_TEST(noThreadToSend)
   COR_CHECK(senderStart(30) == false);
   senderStop();
 }
+
+
+
+// -----------------------------------------------------------------------------
+//
+// A broker that does not take them: 64 MiB of requests wait at most, whatever their targets - the oldest go
+//
+COR_TEST(tooManyInAll)
+{
+  char* mb = format("\"%s\"", repeat("0123456789abcdef", 64 * 1024 - 1));
+
+  engineQueueMock       = queue;
+  brokerRequestTextMock = broker;
+  held                  = true;
+  COR_CHECK(senderStart(30));
+  tenantUse("north");
+  senderPatch("r", 0, "a", "0", NULL);           // out
+  COR_CHECK(await(isSent));
+  senderPatch("r", 1, "a", mb, NULL);
+  for (int ix = 2; ix < 80; ix++)
+    senderCreate("r", ix, format("e%d", ix), mb, NULL);
+  COR_CHECK(strncmp(reports, "action: r\n1\n1\nPATCH a: dropped - too many requests waiting for the broker\n"
+                             "action: r\n2\n1\nPOST e2: dropped - too many requests waiting for the broker\n", 140) == 0);
+  int left = senderDrain(0);
+  COR_CHECK((left >= 62) && (left <= 65));
+  sent[0] = 0;
+  held    = false;
+  COR_CHECK_INT(senderDrain(10000), 0);
+  COR_CHECK_INT(sends, left);
+  senderStop();
+}

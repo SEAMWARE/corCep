@@ -32,6 +32,8 @@
 
 
 #define QUEUE_MAX     100                        // requests waiting per target - the oldest dropped beyond
+#define WAITING_MAX   100000                     // ... for all the targets together
+#define WAITING_BYTES (64LL * 1024 * 1024)       // ... and their bodies
 #define BACKOFF_FIRST 250                        // ms
 #define BACKOFF_MAX   5000                       // ms
 
@@ -78,6 +80,7 @@ static pthread_cond_t   cond        = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t   emptyCond   = PTHREAD_COND_INITIALIZER;
 static Target*          targetList  = NULL;
 static int              waiting     = 0;         // requests in all the queues, the one out included
+static long long        waitingBytes = 0;        // their bodies' and authors'
 static long long        retryForMs  = 30000;
 static bool             stopping    = false;  // senderStop: the thread ends
 static pthread_t        senderTid;
@@ -128,6 +131,64 @@ static const char* verbName(CorRestVerb verb)
 
 // -----------------------------------------------------------------------------
 //
+// bytesOf - what a request holds
+//
+static long long bytesOf(Patch* pP)
+{
+  return sizeof(Patch) + ((pP->body != NULL) ? strlen(pP->body) : 0) + ((pP->author != NULL) ? strlen(pP->author) : 0);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// oldestTake - the first request not out of the target that has waited longest (the last in the list), out of its
+// queue; NULL: none. Under the lock
+//
+static Patch* oldestTake(char* idBuf, int idBufLen)
+{
+  Target** bestPP = NULL;
+
+  for (Target** tPP = &targetList; *tPP != NULL; tPP = &(*tPP)->next)
+  {
+    if (((*tPP)->sending == false) || ((*tPP)->len > 1))
+      bestPP = tPP;
+  }
+  if (bestPP == NULL)
+    return NULL;
+
+  Target* tP     = *bestPP;
+  Patch** prevPP = tP->sending ? &tP->head->next : &tP->head;
+  Patch*  pP     = *prevPP;
+
+  snprintf(idBuf, idBufLen, "%s", tP->id);
+  *prevPP = pP->next;
+  if (tP->tail == pP)
+    tP->tail = tP->sending ? tP->head : NULL;
+  --tP->len;
+  --waiting;
+  waitingBytes -= bytesOf(pP);
+  if (tP->sending == false)
+  {
+    tP->backoffMs = 0;
+    tP->dueAt     = 0;
+  }
+
+  if (tP->head == NULL)
+  {
+    *bestPP = tP->next;
+    free(tP->id);
+    free(tP->tenant);
+    free(tP);
+  }
+
+  return pP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // enqueue - a request on <entity>, at the end of its queue
 //
 static void enqueue(const char* ruleId, int action, const char* entity, CorRestVerb verb, const char* body, const char* author)
@@ -146,7 +207,26 @@ static void enqueue(const char* ruleId, int action, const char* entity, CorRestV
   pP->verb   = verb;
   pP->madeAt = nowMs();
 
-  pthread_mutex_lock(&mutex);
+  //
+  // Too much waiting in all: the oldest go
+  //
+  while (true)
+  {
+    char   id[256];
+    Patch* oldP = NULL;
+
+    pthread_mutex_lock(&mutex);
+    if ((waiting >= WAITING_MAX) || ((waiting > 0) && (waitingBytes + bytesOf(pP) > WAITING_BYTES)))
+      oldP = oldestTake(id, sizeof(id));
+    if (oldP == NULL)
+      break;                                     // the lock kept
+    pthread_mutex_unlock(&mutex);
+
+    char why[600];
+    snprintf(why, sizeof(why), "%s %s: dropped - too many requests waiting for the broker", verbName(oldP->verb), id);
+    report(oldP->ruleId, oldP->action, true, why);
+    patchFree(oldP);
+  }
 
   const char* tenant = (cepTenantNow != NULL) ? cepTenantNow : "";   // the engine's tenant at work (tenantUse)
 
@@ -186,6 +266,7 @@ static void enqueue(const char* ruleId, int action, const char* entity, CorRestV
     *prevPP  = droppedP->next;
     --tP->len;
     --waiting;
+    waitingBytes -= bytesOf(droppedP);
     if (tP->sending == false)
     {
       tP->backoffMs = 0;
@@ -200,6 +281,7 @@ static void enqueue(const char* ruleId, int action, const char* entity, CorRestV
   tP->tail = pP;
   ++tP->len;
   ++waiting;
+  waitingBytes += bytesOf(pP);
 
   pthread_cond_signal(&cond);
   pthread_mutex_unlock(&mutex);
@@ -383,6 +465,7 @@ static void* senderThread(void* arg)
       tP->tail = NULL;
     --tP->len;
     --waiting;
+    waitingBytes -= bytesOf(pP);
     tP->dueAt     = 0;
     tP->backoffMs = 0;
 
@@ -475,7 +558,8 @@ void senderStop(void)
     free(tP->id);
     free(tP);
   }
-  waiting = 0;
+  waiting      = 0;
+  waitingBytes = 0;
 }
 
 

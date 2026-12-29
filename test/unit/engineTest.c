@@ -821,3 +821,40 @@ COR_TEST(theLoop)
   COR_CHECK_INT(access(stateFile, F_OK), 0);
   engineQueueFree();
 }
+
+
+
+// -----------------------------------------------------------------------------
+//
+// What an event may not do
+//
+COR_TEST(createdTypeNotAString)
+{
+  start(rule("{\"create\":{\"type\":\"${open.value}\",\"level\":3}}"));
+  door("d1", "7");
+  door("d1", "{\"a\":[1]}");
+  COR_CHECK_STR(asked, "");
+  COR_CHECK(logHas("rule urn:r:1: action 1 - create: \"type\" is not an entity type after its ${...}"));
+  door("d1", "\"Alarm\"");
+  COR_CHECK(strncmp(asked, "urn:r:1 1 POST urn:ngsi-ld:Alarm:1-", 35) == 0);
+  done();
+}
+
+COR_TEST(manySteps)
+{
+  start(rule("{\"entity\":\"l1\",\"step\":{\"attribute\":\"level\",\"by\":1,\"every\":\"PT1S\",\"for\":\"P1D\"}}"));
+  rules->ruleV[0].partitioned = true;
+  getBody = "{\"id\":\"l1\",\"level\":15}";
+  for (int ix = 0; ix < 10000; ix++)
+  {
+    Stepper* sP = stepperNew("urn:r:1", "", format("d%d", ix), "level", 0);
+    sP->next    = stepperList;
+    stepperList = sP;
+  }
+  door("d10000", "true");
+  COR_CHECK(logHas("rule urn:r:1: action 1 - step: 10000 are running already"));
+  door("d9999", "true");                         // one of them again: in its place
+  COR_CHECK_STR(stepperList->key, "d9999");
+  COR_CHECK_INT(stepperList->n, 1);
+  done();
+}

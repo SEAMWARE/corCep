@@ -51,6 +51,7 @@
 
 #define PARTIALS_MAX  32                         // open matches per partition - the oldest dropped beyond, and counted
 #define WINDOW_MAX    10000                      // values per window and partition - the oldest dropped beyond, and counted
+#define PARTS_BYTES   (100LL * 1024 * 1024)      // a rule's partitions, at most - the ones made first dropped beyond, and counted
 #define ABSENT_AGAIN  -1                         // an absent deadline that passed while corCep was down: started again by patternsAdopt
 
 
@@ -129,7 +130,10 @@ typedef struct State
   struct State*  next;
   char*          id;
   char*          whenText;
-  Part*          parts;
+  Part*          parts;                          // the latest made first
+  int            partCount;
+  long long      keyBytes;                       // of the partitions' keys, as made
+  int            pruneAt;                        // partsPrune at so many
   long long      dropped;                        // partial matches dropped, since corCep started
   long long      droppedValues;                  // window values dropped, since corCep started
   bool           seen;
@@ -187,20 +191,28 @@ static long long wallMs(CepPatterns* psP, long long now)
 //
 // partsFree -
 //
+static void partFree(Part* pP)
+{
+  free(pP->key);
+  free(pP->timeV);
+  free(pP->absentEntity);
+  free(pP->pendingEntity);
+  free(pP->ring.v);
+  free(pP->windowEntity);
+  free(pP);
+}
+
 static void partsFree(State* sP)
 {
   while (sP->parts != NULL)
   {
     Part* pP  = sP->parts;
     sP->parts = pP->next;
-    free(pP->key);
-    free(pP->timeV);
-    free(pP->absentEntity);
-    free(pP->pendingEntity);
-    free(pP->ring.v);
-    free(pP->windowEntity);
-    free(pP);
+    partFree(pP);
   }
+  sP->partCount = 0;
+  sP->keyBytes  = 0;
+  sP->pruneAt   = 0;
 }
 
 
@@ -230,6 +242,8 @@ static Part* partOf(State* sP, const char* key)
 
   pP->next  = sP->parts;
   sP->parts = pP;
+  ++sP->partCount;
+  sP->keyBytes += strlen(key);
 
   return pP;
 }
@@ -844,6 +858,64 @@ static long long supersededWithin(CepRules* rulesP, int ix)
 
 // -----------------------------------------------------------------------------
 //
+// partIdle - nothing is open in a partition: it is as one not made yet
+//
+static bool partIdle(CepRule* ruleP, Part* pP, long long now)
+{
+  expire(ruleP, pP, now);
+  return (pP->partials == 0) && ((pP->times == 0) || (now - pP->timeV[pP->times - 1] >= ruleP->withinMs)) && (pP->absentAt == 0) &&
+         (pP->pendingAt == 0) && (pP->ring.len == 0) && (pP->holding == false) && (pP->scheduleAt == 0);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// partsPrune - every entity a rule on a type sees has a partition: the idle ones go, each time there are twice as many
+// as the last time (1000 at first), or their keys are long - then the ones made first, till three
+// quarters of PARTS_BYTES are left: not again at the next event
+//
+static void partsPrune(State* sP, CepRule* ruleP, long long now)
+{
+  if ((sP->partCount < ((sP->pruneAt > 0) ? sP->pruneAt : 1000)) && (sP->keyBytes * 3 < PARTS_BYTES))
+    return;
+
+  long long bytes = 0;
+  int       gone  = 0;
+
+  for (Part** prevPP = &sP->parts; *prevPP != NULL; )
+  {
+    Part* pP   = *prevPP;
+    bool  idle = partIdle(ruleP, pP, now);
+
+    if (idle == false)
+      bytes += sizeof(Part) + strlen(pP->key) * 3 + pP->timeCap * sizeof(long long) + pP->ring.cap * sizeof(Sample);   // its entities: as its key
+
+    if (idle || (bytes > PARTS_BYTES * 3 / 4))
+    {
+      *prevPP = pP->next;
+      sP->keyBytes -= strlen(pP->key);
+      partFree(pP);
+      --sP->partCount;
+      gone += idle ? 0 : 1;
+    }
+    else
+      prevPP = &pP->next;
+  }
+
+  sP->pruneAt = (sP->partCount < 500) ? 1000 : sP->partCount * 2;
+  if (gone > 0)
+  {
+    sP->dropped += gone;
+    sP->pruneAt  = sP->partCount + 1000;
+    logLine("rule %s: matches open for too many entities - the %d oldest dropped", ruleP->id, gone);
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // patternsEvent - an event: a notified entity on watch <watch>. Each rule with an event on the watch is fed;
 // the rules done fire. The patterns first, so that a match done can cancel what it supersedes before the
 // single-event rules are looked at.
@@ -856,6 +928,12 @@ void patternsEvent(CepPatterns* psP, CepRules* rulesP, int watch, const char* en
   {
     free(doneV);
     return;
+  }
+
+  for (int ix = 0; ix < rulesP->rules; ix++)
+  {
+    if (psP->ruleStateV[ix] != NULL)
+      partsPrune(psP->ruleStateV[ix], &rulesP->ruleV[ix], now);
   }
 
   //

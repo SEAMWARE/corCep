@@ -66,6 +66,33 @@ char* urlEncode(CorAlloc* allocP, const char* s)
 
 // -----------------------------------------------------------------------------
 //
+// qNestedOk - a q's parentheses, those in its strings left out, at most 64 deep: ldQParse, here and in the broker,
+// takes a stack frame for each
+//
+bool qNestedOk(const char* q)
+{
+  int  depth  = 0;
+  bool string = false;
+
+  for (; *q != 0; q++)
+  {
+    if (string && (*q == '\\') && (q[1] != 0))
+      ++q;
+    else if (*q == '"')
+      string = !string;
+    else if ((string == false) && (*q == '(') && (++depth > 64))
+      return false;
+    else if ((string == false) && (*q == ')'))
+      --depth;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // strJoin - the strings one after the other, in allocP: a path or a query of any length. The last argument is NULL
 //
 char* strJoin(CorAlloc* allocP, ...)

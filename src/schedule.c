@@ -41,7 +41,8 @@ static bool cronField(const char* text, int lo, int hi, const char* const* names
   *bitsP = 0;
   *starP = (strcmp(buf, "*") == 0);
 
-  for (char* item = strtok(buf, ","); item != NULL; item = strtok(NULL, ","))
+  char* rest = NULL;                             // strtok_r: the engine, and /dry-run on the listener's thread
+  for (char* item = strtok_r(buf, ",", &rest); item != NULL; item = strtok_r(NULL, ",", &rest))
   {
     int   from;
     int   to;
@@ -52,9 +53,11 @@ static bool cronField(const char* text, int lo, int hi, const char* const* names
     {
       char* end;
       *slash = 0;
-      step   = (int) strtol(slash + 1, &end, 10);
-      if ((*end != 0) || (step < 1) || (slash[1] == 0))
+
+      long n = strtol(slash + 1, &end, 10);
+      if ((*end != 0) || (n < 1) || (slash[1] == 0))
         goto bad;
+      step = (n > 60) ? 60 : (int) n;            // no field is longer
     }
 
     if (strcmp(item, "*") == 0)
@@ -87,9 +90,10 @@ static bool cronField(const char* text, int lo, int hi, const char* const* names
         if (isdigit((unsigned char) p[0]))
         {
           char* end;
-          v[px] = (int) strtol(p, &end, 10);
-          if (*end != 0)
+          long n = strtol(p, &end, 10);
+          if ((*end != 0) || (n > 59))
             goto bad;
+          v[px] = (int) n;
         }
         else
         {
@@ -148,7 +152,8 @@ bool cronParse(const char* text, CepCron* cP, char* why, int whyLen)
   }
 
   strcpy(buf, text);
-  for (char* f = strtok(buf, " \t"); f != NULL; f = strtok(NULL, " \t"))
+  char* rest = NULL;
+  for (char* f = strtok_r(buf, " \t", &rest); f != NULL; f = strtok_r(NULL, " \t", &rest))
   {
     if (fields == 7)
       break;

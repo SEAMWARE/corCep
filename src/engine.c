@@ -607,6 +607,15 @@ static bool stepperStart(CorAlloc* allocP, CepRule* ruleP, CepAction* aP, const 
   for (CorNode* eP = listP->value.head; eP != NULL; eP = eP->next)
     ++n;
 
+  int running = 0;
+  for (Stepper* xP = stepperList; xP != NULL; xP = xP->next)
+    ++running;
+  if (running >= 10000)                          // a step for each entity of a type, 'for' long
+  {
+    snprintf(why, whyLen, "step: 10000 are running already");
+    return false;
+  }
+
   Stepper* sP = stepperNew(ruleP->id, tenantNow(), key, aP->attribute, n);
   if (sP == NULL)
   {
