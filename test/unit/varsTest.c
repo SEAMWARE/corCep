@@ -264,3 +264,72 @@ COR_TEST(recordsNoMemory)
   varsFree(vP);
   rulesFree(rP);
 }
+
+
+
+// -----------------------------------------------------------------------------
+//
+// A value of the wrong kind, or a large one
+//
+static const char* createWith(const char* typeText, const char* value)
+{
+  static char  reason[256];
+  CepRules*    rP  = ruleOf(ANY, format("{\"create\":{\"type\":\"%s\",\"n\":1}}", typeText));
+  CepVars*     vP  = varsNew();
+  CepPatterns* psP = patternsNew(0, NULL);
+  CepAction    out;
+
+  reason[0] = 0;
+  varsNote(vP, "r", "o1", "t", "o1", value);
+  bool        ok     = varsAction(testAlloc(), vP, psP, &rP->ruleV[0], "o1", &rP->ruleV[0].actionV[0], &out, reason, sizeof(reason));
+  const char* result = ok ? text(out.set) : reason;
+  patternsFree(psP);
+  varsFree(vP);
+  rulesFree(rP);
+  return result;
+}
+
+COR_TEST(createdType)
+{
+  const char* bad = "create: \"type\" is not an entity type after its ${...}";
+
+  COR_CHECK_STR(createWith("${t.value}", "\"Alarm\""), "{\"type\":\"Alarm\",\"n\":1}");
+  COR_CHECK_STR(createWith("${t.value}", "5"), bad);
+  COR_CHECK_STR(createWith("${t.value}", "{\"a\":1}"), bad);
+  COR_CHECK_STR(createWith("${t.value}", "true"), bad);
+  COR_CHECK_STR(createWith("${t.value}", "\"\""), bad);
+}
+
+COR_TEST(largeValues)
+{
+  CepRules*    rP  = ruleOf(ANY, format("{\"type\":\"Panel\",\"set\":{\"text\":\"%s\"}}", repeat("${t.value} ", 9)));
+  CepVars*     vP  = varsNew();
+  CepPatterns* psP = patternsNew(0, NULL);
+  char*        mb  = format("\"%s\"", repeat("0123456789abcdef", 64 * 1024 - 1));
+  CepAction    out;
+  char         reason[256] = "";
+
+  varsNote(vP, "r", "o0", "t", "o0", mb);
+  COR_CHECK(varsAction(testAlloc(), vP, psP, &rP->ruleV[0], "o0", &rP->ruleV[0].actionV[0], &out, reason, sizeof(reason)) == false);
+  COR_CHECK_STR(reason, "the values of its ${...} are more than 8 MiB");
+  rulesFree(rP);
+
+  //
+  // One of each of 70 ovens: 64 MiB of them at most - the first gone, the latest kept, and one noted again since
+  //
+  rP = ruleOf(ANY, SET("\"${t.value}\""));
+  logCatch();
+  for (int ix = 1; ix < 70; ix++)
+  {
+    varsNote(vP, "r", format("o%d", ix), "t", "o", mb);
+    varsNote(vP, "r", "o0", "t", "o0", "7");
+  }
+  COR_CHECK(logHas("more than 64 MiB"));
+  COR_CHECK(varsAction(testAlloc(), vP, psP, &rP->ruleV[0], "o1", &rP->ruleV[0].actionV[0], &out, reason, sizeof(reason)) == false);
+  COR_CHECK_STR(reason, "${t.value} - no 't' event yet");
+  COR_CHECK(varsAction(testAlloc(), vP, psP, &rP->ruleV[0], "o69", &rP->ruleV[0].actionV[0], &out, reason, sizeof(reason)));
+  COR_CHECK(varsAction(testAlloc(), vP, psP, &rP->ruleV[0], "o0", &rP->ruleV[0].actionV[0], &out, reason, sizeof(reason)));
+  varsFree(vP);
+  patternsFree(psP);
+  rulesFree(rP);
+}

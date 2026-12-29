@@ -56,8 +56,12 @@ typedef struct CepLast
 
 struct CepVars
 {
-  CepLast*  list;
+  CepLast*   list;                               // the latest noted first
+  long long  bytes;                              // of the records, all of it
 };
+
+#define VARS_BYTES_MAX    (64LL * 1024 * 1024)   // the records of one tenant, at most - beyond, the oldest go
+#define ACTION_BYTES_MAX  (8LL * 1024 * 1024)    // the values of one action's ${...}, at most
 
 
 
@@ -72,6 +76,12 @@ static const char* aggName[] = { "avg", "min", "max", "sum", "count" };   // Cep
 CepVars* varsNew(void)
 {
   return calloc(1, sizeof(CepVars));
+}
+
+static long long lastBytes(CepLast* lP)
+{
+  return sizeof(CepLast) + strlen(lP->ruleId) + strlen(lP->key) + strlen(lP->event) +
+         ((lP->entity != NULL) ? strlen(lP->entity) : 0) + ((lP->value != NULL) ? strlen(lP->value) : 0);
 }
 
 static void lastFree(CepLast* lP)
@@ -118,6 +128,41 @@ static CepLast* lastOf(CepVars* vP, const char* ruleId, const char* key, const c
 
 // -----------------------------------------------------------------------------
 //
+// lastsTrim - more than VARS_BYTES_MAX: the records noted longest ago go, till three quarters of it are left - a rule
+// that needs one says so ("no 'x' event yet")
+//
+static void lastsTrim(CepVars* vP)
+{
+  if (vP->bytes <= VARS_BYTES_MAX)
+    return;
+
+  CepLast** prevPP = &vP->list;
+  long long kept   = 0;
+  int       gone   = 0;
+
+  while (*prevPP != NULL)
+  {
+    CepLast*  lP = *prevPP;
+    long long n  = lastBytes(lP);
+
+    if ((gone == 0) && (kept + n <= VARS_BYTES_MAX * 3 / 4))
+    {
+      kept  += n;
+      prevPP = &lP->next;
+      continue;
+    }
+    *prevPP = lP->next;
+    lastFree(lP);
+    ++gone;
+  }
+  vP->bytes = kept;
+  logLine("the events' values kept for ${...}: more than %lld MiB - the %d oldest dropped", VARS_BYTES_MAX / (1024 * 1024), gone);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // varsNote - an event came: the latest of <event> for <rule> in <key>
 //
 void varsNote(CepVars* vP, const char* ruleId, const char* key, const char* event, const char* entity, const char* valueJson)
@@ -139,6 +184,16 @@ void varsNote(CepVars* vP, const char* ruleId, const char* key, const char* even
     }
     lP->next = vP->list;
     vP->list = lP;
+    vP->bytes += lastBytes(lP);
+  }
+  else if (lP != vP->list)                       // to the front
+  {
+    CepLast* xP = vP->list;
+    while (xP->next != lP)
+      xP = xP->next;
+    xP->next = lP->next;
+    lP->next = vP->list;
+    vP->list = lP;
   }
 
   char* newEntity = strdup(entity);
@@ -150,16 +205,20 @@ void varsNote(CepVars* vP, const char* ruleId, const char* key, const char* even
     if (newValue  != NULL) free(newValue);
     if (lP->value == NULL)                       // the first one: a record always has both
     {
-      vP->list = lP->next;
+      vP->list   = lP->next;
+      vP->bytes -= lastBytes(lP);
       lastFree(lP);
     }
     return;
   }
 
+  vP->bytes -= lastBytes(lP);
   if (lP->entity != NULL) free(lP->entity);
   if (lP->value  != NULL) free(lP->value);
   lP->entity = newEntity;
   lP->value  = newValue;
+  vP->bytes += lastBytes(lP);
+  lastsTrim(vP);
 }
 
 
@@ -184,7 +243,8 @@ void varsKeep(CepVars* vP, CepRules* rulesP)
       prevPP = &lP->next;
     else
     {
-      *prevPP = lP->next;
+      *prevPP    = lP->next;
+      vP->bytes -= lastBytes(lP);
       lastFree(lP);
     }
   }
@@ -321,15 +381,16 @@ typedef struct VarCtx
   CepRule*      ruleP;
   const char*   entity;                          // the entity the rule fired for, NULL: none
   CorAlloc*     allocP;
+  long long     bytes;                           // of the values so far
 } VarCtx;
 
 
 
 // -----------------------------------------------------------------------------
 //
-// varValue - the JSON text of a name; NULL: no value (why says so)
+// varText - the JSON text of a name; NULL: no value (why says so)
 //
-static const char* varValue(VarCtx* cP, const char* name, int len, char* why, int whyLen)
+static const char* varText(VarCtx* cP, const char* name, int len, char* why, int whyLen)
 {
   if ((len == 6) && (strncmp(name, "entity", 6) == 0))
   {
@@ -381,6 +442,25 @@ static const char* varValue(VarCtx* cP, const char* name, int len, char* why, in
   char* t = corAlloc(cP->allocP, n);
   snprintf(t, n, "\"%s\"", lP->entity);
   return t;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// varValue - varText, and the action's values together ACTION_BYTES_MAX at most: a rule may name a large one many times
+//
+static const char* varValue(VarCtx* cP, const char* name, int len, char* why, int whyLen)
+{
+  const char* json = varText(cP, name, len, why, whyLen);
+
+  if ((json != NULL) && ((cP->bytes += strlen(json)) > ACTION_BYTES_MAX))
+  {
+    snprintf(why, whyLen, "the values of its ${...} are more than %lld MiB", ACTION_BYTES_MAX / (1024 * 1024));
+    return NULL;
+  }
+
+  return json;
 }
 
 
@@ -575,7 +655,7 @@ static CorNode* treeSubst(VarCtx* cP, CorNode* nodeP, char* why, int whyLen)
 //
 bool varsAction(CorAlloc* allocP, CepVars* vP, CepPatterns* psP, CepRule* ruleP, const char* entity, CepAction* aP, CepAction* outP, char* why, int whyLen)
 {
-  VarCtx ctx = { vP, psP, ruleP, entity, allocP };
+  VarCtx ctx = { vP, psP, ruleP, entity, allocP, 0 };
 
   *outP = *aP;
 
@@ -586,9 +666,16 @@ bool varsAction(CorAlloc* allocP, CepVars* vP, CepPatterns* psP, CepRule* ruleP,
   if ((aP->set != NULL) && ((outP->set = treeSubst(&ctx, aP->set, why, whyLen)) == NULL))
     return false;
 
-  if (aP->kind == CepActionCreate)               // a create's id: an id
+  if (aP->kind == CepActionCreate)               // a create's id: an id; its type: a string
   {
-    CorNode* idP = corTreeLookup(outP->set, "id");
+    CorNode* idP   = corTreeLookup(outP->set, "id");
+    CorNode* typeP = corTreeLookup(outP->set, "type");
+
+    if ((typeP == NULL) || (typeP->type != CorString) || (typeP->value.s[0] == 0))
+    {
+      snprintf(why, whyLen, "create: \"type\" is not an entity type after its ${...}");
+      return false;
+    }
     if ((idP != NULL) && ((idP->type != CorString) || (strpbrk(idP->value.s, " \t\r\n\"<>{}|\\^`") != NULL) || (strchr(idP->value.s, ':') == NULL)))
     {
       snprintf(why, whyLen, "create: \"id\" is not an entity id after its ${...}");
