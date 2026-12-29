@@ -7,6 +7,7 @@
 // The schedules: what a cron says, and when it and an 'at' fire next - in Madrid (daylight saving: 2026-03-29 02:00 ->
 // 03:00, 2026-10-25 03:00 -> 02:00)
 //
+#include <pthread.h>                             // pthread_create
 #include <stdio.h>                               // sscanf
 #include <stdlib.h>                              // setenv
 #include <string.h>                              // memset
@@ -221,4 +222,46 @@ COR_TEST(atSun)
   COR_CHECK(strncmp(atAfter(rule, "2026-06-21 12:00:00"), "2026-08-2", 9) == 0);
   rule.lat = 90;                                 // the pole: none
   COR_CHECK_STR(atAfter(rule, "2026-06-21 12:00:00"), "never");
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// Numbers past an int; two threads at once - the engine reads the rules, /dry-run its own
+//
+COR_TEST(cronLargeNumbers)
+{
+  madrid();
+  COR_CHECK_STR(cronAfter("5/2147483647 * * * *", "2026-01-01 10:00:00"), "2026-01-01 10:05:00 +0100");
+  COR_CHECK_STR(cronAfter("5/2147483647 * * * *", "2026-01-01 10:05:00"), "2026-01-01 11:05:00 +0100");
+  COR_CHECK(strncmp(cronAfter("4294967301 * * * *", "2026-01-01 10:00:00"), "refused: 'cron': the minute field", 33) == 0);
+  COR_CHECK(strncmp(cronAfter("99999999999999999999 * * * *", "2026-01-01 10:00:00"), "refused: 'cron': the minute field", 33) == 0);
+}
+
+static void* cronLoop(void* arg)
+{
+  CepCron cron;
+  char    why[256];
+  long    bad = 0;
+
+  for (int ix = 0; ix < 20000; ix++)
+  {
+    if ((cronParse((char*) arg, &cron, why, sizeof(why)) == false) || (cron.minute != 0x2AULL))
+      ++bad;
+  }
+  return (void*) bad;
+}
+
+COR_TEST(cronInTwoThreads)
+{
+  pthread_t one;
+  pthread_t two;
+  void*     bad[2];
+
+  pthread_create(&one, NULL, cronLoop, (void*) "1,3,5 1,2,3,4 * * *");
+  pthread_create(&two, NULL, cronLoop, (void*) "1,3,5 * 1,2,3,4,5,6 * 1-5");
+  pthread_join(one, &bad[0]);
+  pthread_join(two, &bad[1]);
+  COR_CHECK_INT((long) bad[0] + (long) bad[1], 0);
 }
