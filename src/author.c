@@ -41,6 +41,7 @@
 
 #define DECISION_KEEP_MS  60000                  // a decision is kept this long
 #define DECISIONS_MAX     1000                   // and this many - the oldest goes
+#define DECISIONS_BYTES   (16LL * 1024 * 1024)   // and their keys this long together
 #define PDP_TIMEOUT_MS    5000
 
 
@@ -51,7 +52,7 @@ static const char*      issuer   = NULL;
 typedef struct Decision
 {
   struct Decision*  next;
-  char*             key;                         // token \n method \n path \n body
+  char*             key;                         // tenant \n token \n method \n path \n body
   bool              may;
   long long         at;
 } Decision;
@@ -232,10 +233,13 @@ static void decisionPut(const char* key, bool may, long long now)
   //
   Decision** prevPP = &decisions;
   int        n      = 0;
+  long long  bytes  = strlen(key);
   while (*prevPP != NULL)
   {
     Decision* xP = *prevPP;
-    if ((now - xP->at >= DECISION_KEEP_MS) || (n >= DECISIONS_MAX - 1))
+
+    bytes += strlen(xP->key);
+    if ((now - xP->at >= DECISION_KEEP_MS) || (n >= DECISIONS_MAX - 1) || (bytes > DECISIONS_BYTES))
     {
       *prevPP = xP->next;
       free(xP->key);
@@ -270,10 +274,11 @@ int authorMay(CorAlloc* allocP, const char* token, const char* method, const cha
   }
 
   long long now    = nowMs();
-  int       keyLen = strlen(token) + strlen(method) + strlen(path) + ((body != NULL) ? strlen(body) : 0) + 4;
+  const char* tenant = (cepTenantNow != NULL) ? cepTenantNow : "";   // the PDP is told it: a yes in one is none in another
+  int       keyLen = strlen(tenant) + 1 + strlen(token) + strlen(method) + strlen(path) + ((body != NULL) ? strlen(body) : 0) + 4;
   char*     key    = corAlloc(allocP, keyLen);
 
-  snprintf(key, keyLen, "%s\n%s\n%s\n%s", token, method, path, (body != NULL) ? body : "");
+  snprintf(key, keyLen, "%s\n%s\n%s\n%s\n%s", tenant, token, method, path, (body != NULL) ? body : "");
 
   int may = decisionGet(key, now);
   if (may == -1)

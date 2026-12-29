@@ -208,3 +208,42 @@ COR_TEST(decisionsKept)
   COR_CHECK_INT(decisionGet("new", 61000), 0);
   decisionsFree();
 }
+
+
+
+// -----------------------------------------------------------------------------
+//
+// A yes in one tenant is none in another; the decisions kept are not without bound
+//
+COR_TEST(askedForEachTenant)
+{
+  authorInit(httpStart(pdpAnswer), "editor", why, sizeof(why));
+  pdpBody = "{\"result\":true}";
+  tenantUse("north");
+  COR_CHECK_INT(may("/a"), 1);
+  pdpBody = "{\"result\":false}";
+  tenantUse("south");
+  COR_CHECK_INT(may("/a"), 0);
+  tenantUse(NULL);
+  COR_CHECK_INT(may("/a"), 0);
+  tenantUse("north");
+  COR_CHECK_INT(may("/a"), 1);
+  COR_CHECK_INT(httpRequests(), 3);
+  httpStop();
+  decisionsFree();
+}
+
+COR_TEST(largeBodies)
+{
+  char*     mb    = repeat("0123456789abcdef", 64 * 1024);
+  long long bytes = 0;
+
+  for (int ix = 0; ix < 40; ix++)
+    decisionPut(format("%d %s", ix, mb), true, 1000);
+  for (Decision* dP = decisions; dP != NULL; dP = dP->next)
+    bytes += strlen(dP->key);
+  COR_CHECK((bytes > 14LL * 1024 * 1024) && (bytes <= 16LL * 1024 * 1024));
+  COR_CHECK_INT(decisionGet(format("39 %s", mb), 1000), 1);
+  COR_CHECK_INT(decisionGet(format("0 %s", mb), 1000), -1);
+  decisionsFree();
+}
