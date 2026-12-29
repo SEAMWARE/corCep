@@ -642,6 +642,7 @@ deadlines fire, while the requests wait.
 | then | dropped - a light switched minutes late is worse than not switched: logged, the rule's `lastError` says `dropped, not sent within 30 s`, its `droppedActions` counts it |
 | final | any other answer: a 404 (the entity is not there), a 400, ... - not retried; logged, `lastError` |
 | full | 100 waiting for one entity: the oldest is dropped, counted |
+| full, in all | 100000 waiting, or 64 MiB of them: the oldest are dropped, counted |
 | a stop | SIGTERM: corCep waits 2 s at most for the PATCHes waiting to go out; those left are logged, not kept |
 
 A `toggle` reads the target's value when the rule fires: a PATCH of that entity still waiting is not in it yet.
