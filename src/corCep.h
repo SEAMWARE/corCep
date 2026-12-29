@@ -107,6 +107,7 @@ extern void  senderDelete(const char* ruleId, int action, const char* entity, co
 extern int   senderDrain(long long ms);                                                          // at a stop; still waiting
 extern bool  retriable(bool answered, int status);                                               // an answer worth trying again
 extern char* urlEncode(CorAlloc* allocP, const char* s);
+extern bool  qNestedOk(const char* q);                                                         // its parentheses at most 64 deep
 extern char* strJoin(CorAlloc* allocP, ...) __attribute__((sentinel));                          // strings one after the other, the last argument NULL
 extern bool  nonexistentTenant(CepResponse* respP);
 typedef bool (*CepGetFn)(CorAlloc* allocP, const char* path, const char* query, CepResponse* respP);   // a transport's get

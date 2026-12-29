@@ -126,6 +126,11 @@ static bool eventParse(CorAlloc* allocP, CorNode* evNodeP, CepEvent* evP, const 
     snprintf(why, whyLen, "%s: 'where' - an NGSI-LD q, a string", what);
     return false;
   }
+  if ((whereP != NULL) && (qNestedOk(whereP->value.s) == false))
+  {
+    snprintf(why, whyLen, "%s: 'where' - parentheses more than 64 deep", what);
+    return false;
+  }
 
   //
   // An EntitySelector needs a type: an id alone gives its own - urn:ngsi-ld:<type>:...
@@ -153,7 +158,7 @@ static bool eventParse(CorAlloc* allocP, CorNode* evNodeP, CepEvent* evP, const 
 // -----------------------------------------------------------------------------
 //
 // durationParse - an ISO 8601 duration, as NGSI-LD's own: P[nD][T[nH][nM][n[.n]S]] -> milliseconds; false: not one,
-// or zero
+// zero, or more than 100 years
 //
 bool durationParse(const char* s, long long* msP)
 {
@@ -178,7 +183,7 @@ bool durationParse(const char* s, long long* msP)
     char*  end;
     double n = strtod(s, &end);
 
-    if ((end == s) || (n < 0))
+    if ((end == s) || (end != s + strspn(s, "0123456789.")))   // digits: no sign, no exponent, no "inf"
       return false;
 
     switch (*end)
@@ -194,7 +199,7 @@ bool durationParse(const char* s, long long* msP)
     s   = end + 1;
   }
 
-  if ((any == false) || (ms < 1))
+  if ((any == false) || (ms < 1) || (ms > 36525 * 86400000.0))
     return false;
 
   *msP = (long long) (ms + 0.5);
@@ -855,6 +860,12 @@ static bool actionParse(CorAlloc* allocP, CepRule* ruleP, CorNode* aP, CepAction
     return false;
   }
 
+  if ((q != NULL) && (qNestedOk(q) == false))
+  {
+    snprintf(why, whyLen, "an action's 'q' - parentheses more than 64 deep");
+    return false;
+  }
+
   if (createP != NULL)
     return createParse(allocP, aP, createP, actP, why, whyLen);
 
@@ -1048,6 +1059,11 @@ static bool condNode(CorAlloc* allocP, CorNode* cP, CepCondition* condP, int dep
   if (((entity == NULL) && (type == NULL)) || (q == NULL))
   {
     snprintf(why, whyLen, "'if' - { \"entity\" or \"type\", \"q\" }, { \"all\": [...] }, { \"any\": [...] }, or a list of them");
+    return false;
+  }
+  if (qNestedOk(q) == false)
+  {
+    snprintf(why, whyLen, "'if' - a 'q' with parentheses more than 64 deep");
     return false;
   }
   if (type == NULL)

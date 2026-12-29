@@ -434,3 +434,40 @@ COR_TEST(rulesRead)
   COR_CHECK_INT(loaded(true, 200, "{}"), -1);
   COR_CHECK(logHas("the broker's answer is not an array"));
 }
+
+
+
+// -----------------------------------------------------------------------------
+//
+// A duration no rule can wait for; a q nested so deep that its reader runs out of stack
+//
+COR_TEST(durationsNoneCanWait)
+{
+  static const char* const badV[]  = { "PTinfS", "PTnanS", "PT1e3S", "PT0x10S", "PT+1S", "P36526D", "PT999999999999999999999999H", "PT.S" };
+  long long                ms;
+
+  for (int ix = 0; ix < 8; ix++)
+    corUnitTestCheck(durationParse(badV[ix], &ms) == false, badV[ix], __FILE__, __LINE__);
+  COR_CHECK(durationParse("P36525D", &ms));
+  COR_CHECK_INT(ms, 36525 * 86400000LL);
+}
+
+COR_TEST(nestedParentheses)
+{
+  #define DEEP(where, cond, q) rulesFree(rulesOf(format("[{\"id\":\"r\",\"when\":{\"json\":{\"type\":\"Door\",\"attribute\":\"open\",\"where\":\"%s\"," \
+                               "\"if\":{\"type\":\"Hall\",\"q\":\"%s\"}}},\"then\":{\"json\":[{\"type\":\"Light\",\"q\":\"%s\",\"toggle\":\"on\"}]}}]", where, cond, q)))
+  char* ok   = format("%sa==1%s", repeat("(", 64), repeat(")", 64));
+  char* text = format("a==\\\"%s\\\\\\\"%s\\\"", repeat("(", 100), repeat("(", 100));
+  char* deep = format("%sa==1%s", repeat("(", 65), repeat(")", 65));
+
+  DEEP(ok, ok, ok);
+  COR_CHECK_STR(leftOutWhy, NULL);
+  DEEP(format("%s;%s", ok, ok), text, text);
+  COR_CHECK_STR(leftOutWhy, NULL);
+  DEEP(deep, ok, ok);
+  COR_CHECK_STR(leftOutWhy, "'when': 'where' - parentheses more than 64 deep");
+  DEEP(ok, deep, ok);
+  COR_CHECK_STR(leftOutWhy, "'if' - a 'q' with parentheses more than 64 deep");
+  DEEP(ok, ok, deep);
+  COR_CHECK_STR(leftOutWhy, "an action's 'q' - parentheses more than 64 deep");
+}
