@@ -658,3 +658,55 @@ COR_TEST(rulesOfAnotherGeneration)
   rulesFree(twoP);
   done();
 }
+
+
+
+// -----------------------------------------------------------------------------
+//
+// Every entity of the type seen: those with nothing open are not kept
+//
+static int partitions(void)
+{
+  int n = 0;
+  for (CorNode* pP = corTreeLookup(corTreeLookup(patternsSave(psP, testAlloc(), 0, 0), "rules")->value.head, "parts")->value.head; pP != NULL; pP = pP->next)
+    ++n;
+  return n;
+}
+
+COR_TEST(manyEntities)
+{
+  static const char* const patternV[] = { "{\"seq\":[\"a\",\"b\"],\"within\":\"PT1S\"}", "{\"all\":[\"a\",\"b\"],\"within\":\"PT1S\"}",
+                                          "{\"repeat\":\"a\",\"min\":3,\"within\":\"PT1S\"}", "{\"absent\":\"b\",\"for\":\"PT1S\",\"after\":\"a\"}" };
+
+  for (int px = 0; px < 4; px++)
+  {
+    rulesSet(rule("r", patternV[px], ""), 0);
+    for (int ix = 0; ix < 5000; ix++)
+    {
+      event("Door", format("d%d", ix), ix * 10);
+      if (px == 3)
+        event("Gate", format("d%d", ix), ix * 10);
+    }
+    COR_CHECK(partitions() <= 1000);
+    if (px == 2)
+      event("Door", "d4990", 50000);
+    COR_CHECK_STR(event((px == 2) ? "Door" : "Gate", "d4990", 50000), (px == 3) ? "" : "r(d4990)");   // one still open
+    done();
+  }
+}
+
+COR_TEST(manyEntitiesOpen)                       // nothing idle: 100 MiB of them, the ones made first dropped
+{
+  char* kb100 = repeat("x", 100 * 1024);
+
+  logCatch();
+  rulesSet(rule("r", "{\"seq\":[\"a\",\"b\"],\"within\":\"PT1H\"}", ""), 0);
+  for (int ix = 0; ix < 800; ix++)
+    event("Door", format("%d%s", ix, kb100), ix);
+  COR_CHECK(partitions() < 400);
+  COR_CHECK(logHas("rule r: matches open for too many entities - the "));
+  COR_CHECK(patternsDropped(psP, "r") > 400);
+  COR_CHECK_STR(event("Gate", format("0%s", kb100), 1000), "");
+  COR_CHECK(event("Gate", format("799%s", kb100), 1000)[0] == 'r');
+  done();
+}
