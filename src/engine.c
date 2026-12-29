@@ -64,6 +64,7 @@ int queueMax = 10000;                            // --queue-max: event notificat
 #define QUEUE_BYTES_MAX  (64LL * 1024 * 1024)    // their bodies, at most
 
 static CepRules*        rules      = NULL;       // the generation running
+static bool             rulesRead  = false;      // ... read from the broker; false: the empty one, till a read works - what --state had waits
 static CepPatterns*     patterns   = NULL;       // the patterns' state of the tenant at work (tenantEnter) - the host's clock
 static CepVars*         vars       = NULL;       // its events' latest values, for ${...} (vars.c)
 static bool             stateDirty = false;      // the patterns' state changed since --state was last written
@@ -363,8 +364,6 @@ void brokerFailed(char* why, int whyLen, const char* what, CepResponse* respP)
 static CorNode* targetsGet(CorAlloc* allocP, CepAction* aP, bool values, char* why, int whyLen)
 {
   CepResponse resp;
-  char        path[1024];
-  char        query[2048];
 
   if (aP->entity != NULL)
   {
@@ -378,8 +377,8 @@ static CorNode* targetsGet(CorAlloc* allocP, CepAction* aP, bool values, char* w
       return listP;
     }
 
-    snprintf(path,  sizeof(path),  "/entities/%s", urlEncode(allocP, aP->entity));
-    snprintf(query, sizeof(query), "attrs=%s&options=keyValues", urlEncode(allocP, aP->attribute));
+    char* path  = strJoin(allocP, "/entities/", urlEncode(allocP, aP->entity), NULL);
+    char* query = strJoin(allocP, "attrs=", urlEncode(allocP, aP->attribute), "&options=keyValues", NULL);
 
     if ((cepTransport->get(allocP, path, query, &resp) == false) || (resp.status != 200) || (resp.body == NULL))
     {
@@ -391,8 +390,8 @@ static CorNode* targetsGet(CorAlloc* allocP, CepAction* aP, bool values, char* w
     return listP;
   }
 
-  snprintf(query, sizeof(query), "type=%s%s%s&options=keyValues", urlEncode(allocP, aP->type),
-           (aP->q != NULL) ? "&q=" : "", (aP->q != NULL) ? urlEncode(allocP, aP->q) : "");
+  char* query = strJoin(allocP, "type=", urlEncode(allocP, aP->type), (aP->q != NULL) ? "&q=" : "", (aP->q != NULL) ? urlEncode(allocP, aP->q) : "",
+                        "&options=keyValues", NULL);
 
   if ((getAll(allocP, cepTransport->get, "/entities", query, &resp) == false) || (resp.status != 200) || (resp.body == NULL) || (resp.body->type != CorArray))
   {
@@ -451,6 +450,7 @@ typedef struct Stepper
   char*            tenant;                       // where it runs - its rule's event's tenant ("" the default)
   char*            key;                          // the partition (the event's entity, "" - the rule is not partitioned)
   int              untilSub;                     // the subscription of the 'until' event (stable across reloads), -1: none
+  bool             untilOne;                     // the 'until' event names its entity: it stops the step in every partition
   char*            attribute;
   double           by, min, max;
   bool             hasMin, hasMax;
@@ -480,6 +480,47 @@ static void stepperFree(Stepper* sP)
   free(sP->key);
   free(sP->attribute);
   free(sP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// stepperNew - a stepper with room for <targets> targets, in no list yet; NULL: out of memory
+// stepperTargetAdd - a target of it, at its value now; false: out of memory
+//
+static Stepper* stepperNew(const char* ruleId, const char* tenant, const char* key, const char* attribute, int targets)
+{
+  Stepper* sP = calloc(1, sizeof(Stepper));
+
+  if (sP == NULL)
+    return NULL;
+
+  sP->ruleId    = strdup(ruleId);
+  sP->tenant    = strdup(tenant);
+  sP->key       = strdup(key);
+  sP->attribute = strdup(attribute);
+  sP->idV       = calloc(targets + 1, sizeof(char*));
+  sP->valueV    = calloc(targets + 1, sizeof(double));
+
+  if ((sP->ruleId == NULL) || (sP->tenant == NULL) || (sP->key == NULL) || (sP->attribute == NULL) || (sP->idV == NULL) || (sP->valueV == NULL))
+  {
+    stepperFree(sP);
+    return NULL;
+  }
+
+  return sP;
+}
+
+static bool stepperTargetAdd(Stepper* sP, const char* id, CorNode* valueP)
+{
+  sP->idV[sP->n] = strdup(id);
+  if (sP->idV[sP->n] == NULL)
+    return false;
+
+  sP->valueV[sP->n] = (valueP->type == CorInt) ? (double) valueP->value.i : valueP->value.f;
+  ++sP->n;
+  return true;
 }
 
 
@@ -518,7 +559,7 @@ static void steppersDrop(const StepperKey* kP)
     else if (kP->ruleId != NULL)
       drop = (strcmp(sP->ruleId, kP->ruleId) == 0) && (strcmp(sP->key, kP->key) == 0) && (strcmp(sP->attribute, kP->attribute) == 0);
     else
-      drop = (sP->untilSub == kP->untilSub) && ((sP->key[0] == 0) || (strcmp(sP->key, kP->entity) == 0));
+      drop = (sP->untilSub == kP->untilSub) && (sP->untilOne || (sP->key[0] == 0) || (strcmp(sP->key, kP->entity) == 0));
 
     if (drop)
     {
@@ -528,6 +569,20 @@ static void steppersDrop(const StepperKey* kP)
     else
       prevPP = &sP->next;
   }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// untilSet - the event that stops a step, as its rule's action <aP> says
+//
+static void untilSet(Stepper* sP, CepRule* ruleP, CepAction* aP)
+{
+  CepEvent* evP = (aP->until >= 0) ? &ruleP->untilV[aP->until] : NULL;
+
+  sP->untilSub = ((evP != NULL) && (rules != NULL)) ? rules->watchV[evP->watch].sub : -1;
+  sP->untilOne = (evP != NULL) && (evP->entity != NULL);
 }
 
 
@@ -548,19 +603,13 @@ static bool stepperStart(CorAlloc* allocP, CepRule* ruleP, CepAction* aP, const 
   StepperKey same = { ruleP->id, tenantNow(), key, aP->attribute, -1, NULL };
   steppersDrop(&same);
 
-  Stepper* sP = calloc(1, sizeof(Stepper));
-  int      n  = 0;
-
+  int n = 0;
   for (CorNode* eP = listP->value.head; eP != NULL; eP = eP->next)
     ++n;
 
-  if ((sP == NULL) || ((sP->idV = calloc(n + 1, sizeof(char*))) == NULL) || ((sP->valueV = calloc(n + 1, sizeof(double))) == NULL))
+  Stepper* sP = stepperNew(ruleP->id, tenantNow(), key, aP->attribute, n);
+  if (sP == NULL)
   {
-    if (sP != NULL)
-    {
-      free(sP->idV);
-      free(sP);
-    }
     snprintf(why, whyLen, "step: out of memory");
     return false;
   }
@@ -578,18 +627,17 @@ static bool stepperStart(CorAlloc* allocP, CepRule* ruleP, CepAction* aP, const 
       continue;
     }
 
-    sP->idV[sP->n]    = strdup(idP->value.s);
-    sP->valueV[sP->n] = (vP->type == CorInt) ? (double) vP->value.i : vP->value.f;
-    ++sP->n;
+    if (stepperTargetAdd(sP, idP->value.s, vP) == false)
+    {
+      stepperFree(sP);
+      snprintf(why, whyLen, "step: out of memory");
+      return false;
+    }
   }
 
   long long now = workAt;                        // the event's time: its 'until', if waiting already, comes after the first step
 
-  sP->ruleId    = strdup(ruleP->id);
-  sP->tenant    = strdup(tenantNow());
-  sP->key       = strdup(key);
-  sP->untilSub  = ((aP->until >= 0) && (rules != NULL)) ? rules->watchV[ruleP->untilV[aP->until].watch].sub : -1;
-  sP->attribute = strdup(aP->attribute);
+  untilSet(sP, ruleP, aP);
   sP->by        = aP->by;
   sP->min       = aP->min;
   sP->max       = aP->max;
@@ -808,11 +856,9 @@ static bool actionRun(CorAlloc* allocP, CepRule* ruleP, int action, CepAction* a
 //
 static bool condHolds(CorAlloc* allocP, CepRule* ruleP, CepCondition* cP)
 {
-  char        query[2048];
   CepResponse resp;
-
-  snprintf(query, sizeof(query), "type=%s%s%s&q=%s&options=keyValues&limit=1", urlEncode(allocP, cP->type),
-           (cP->entity != NULL) ? "&id=" : "", (cP->entity != NULL) ? urlEncode(allocP, cP->entity) : "", urlEncode(allocP, cP->q));
+  char*       query = strJoin(allocP, "type=", urlEncode(allocP, cP->type), (cP->entity != NULL) ? "&id=" : "",
+                              (cP->entity != NULL) ? urlEncode(allocP, cP->entity) : "", "&q=", urlEncode(allocP, cP->q), "&options=keyValues&limit=1", NULL);
 
   if ((cepTransport->get(allocP, "/entities", query, &resp) == false) || (resp.status != 200) || (resp.body == NULL) || (resp.body->type != CorArray))
   {
@@ -917,11 +963,16 @@ static Stats* statsOf(CepRule* ruleP)
   if (sP == NULL)
     return NULL;
 
-  sP->id    = strdup(ruleP->id);
+  sP->id = strdup(ruleP->id);
+  if (sP->id == NULL)
+  {
+    free(sP);
+    return NULL;
+  }
   sP->fired     = ruleP->firedBase;
   sP->firedElse = ruleP->firedElseBase;
-  sP->next  = statsList;
-  statsList = sP;
+  sP->next      = statsList;
+  statsList     = sP;
 
   return sP;
 }
@@ -1004,10 +1055,8 @@ static void statsWrite(CorAlloc* allocP, Stats* sP)
     corTreeChildAdd(bodyP, errP);
   }
 
-  char        path[1024];
   CepResponse resp;
-
-  snprintf(path, sizeof(path), "/entities/%s/attrs", urlEncode(allocP, sP->id));
+  char*       path   = strJoin(allocP, "/entities/", urlEncode(allocP, sP->id), "/attrs", NULL);
   const char* before = tenantUse(cep.rulesTenant);   // the Rule entities' tenant
   bool        posted = cepTransport->statsPost(allocP, path, bodyP, &resp);
   tenantUse(before);
@@ -1210,11 +1259,8 @@ static void eventHandle(CorAlloc* allocP, int sub, const char* tenant, char* bod
     if ((idP == NULL) || (idP->type != CorString) || (corTreeLookup(eP, wP->attribute) == NULL))
       continue;
 
-    if (rules->watchV[n].sub >= 0)                                          // an 'until' event stops its steps
-    {
-      StepperKey until = { NULL, tenantNow(), NULL, NULL, rules->watchV[n].sub, idP->value.s };
-      steppersDrop(&until);
-    }
+    StepperKey until = { NULL, tenantNow(), NULL, NULL, sub, idP->value.s };   // an 'until' event stops its steps
+    steppersDrop(&until);
 
     CorNode* vP = corTreeLookup(eP, wP->attribute);                       // keyValues: the value itself
     double   v  = 0;
@@ -1257,7 +1303,12 @@ CorNode* steppersSave(CorAlloc* aP, long long nowMono, long long nowWall)
   long long toWall = nowWall - nowMono;
   CorNode*  vP     = corTreeArray(aP, "steps");
 
-  for (Stepper* sP = stepperList; sP != NULL; sP = sP->next)
+  //
+  // The ones running, and the ones read back that still wait for their rules
+  //
+  bool pending = (stepperList == NULL);
+
+  for (Stepper* sP = pending ? stepperPending : stepperList; sP != NULL; )
   {
     CorNode* oP = corTreeObject(aP, NULL);
     CorNode* tV = corTreeArray(aP, "targets");
@@ -1277,6 +1328,13 @@ CorNode* steppersSave(CorAlloc* aP, long long nowMono, long long nowWall)
     }
     corTreeChildAdd(oP, tV);
     corTreeChildAdd(vP, oP);
+
+    sP = sP->next;
+    if ((sP == NULL) && (pending == false))
+    {
+      pending = true;
+      sP      = stepperPending;
+    }
   }
 
   return vP;
@@ -1313,33 +1371,27 @@ int steppersLoad(CorNode* topP, long long nowMono, long long nowWall)
     for (CorNode* tP = tV->value.head; tP != NULL; tP = tP->next)
       ++targets;
 
-    Stepper* sP = calloc(1, sizeof(Stepper));
-    if ((sP == NULL) || ((sP->idV = calloc(targets + 1, sizeof(char*))) == NULL) || ((sP->valueV = calloc(targets + 1, sizeof(double))) == NULL))
-    {
-      if (sP != NULL)
-      {
-        free(sP->idV);
-        free(sP);
-      }
-      break;
-    }
+    const char* tenant = ((tenantP != NULL) && (tenantP->type == CorString)) ? tenantP->value.s : stateLegacyTenant();
+    Stepper*    sP     = stepperNew(ruleP->value.s, tenant, keyP->value.s, attrP->value.s, targets);
+    bool        ok     = (sP != NULL);
 
-    for (CorNode* tP = tV->value.head; tP != NULL; tP = tP->next)
+    for (CorNode* tP = tV->value.head; ok && (tP != NULL); tP = tP->next)
     {
       CorNode* idP = (tP->type == CorArray) ? tP->value.head : NULL;
       CorNode* xP  = (idP != NULL) ? idP->next : NULL;
 
       if ((xP == NULL) || (idP->type != CorString) || ((xP->type != CorFloat) && (xP->type != CorInt)))
         continue;
-      sP->idV[sP->n]    = strdup(idP->value.s);
-      sP->valueV[sP->n] = (xP->type == CorInt) ? (double) xP->value.i : xP->value.f;
-      ++sP->n;
+      ok = stepperTargetAdd(sP, idP->value.s, xP);
     }
 
-    sP->ruleId     = strdup(ruleP->value.s);
-    sP->tenant     = strdup(((tenantP != NULL) && (tenantP->type == CorString)) ? tenantP->value.s : stateLegacyTenant());
-    sP->key        = strdup(keyP->value.s);
-    sP->attribute  = strdup(attrP->value.s);
+    if (ok == false)
+    {
+      if (sP != NULL)
+        stepperFree(sP);
+      break;
+    }
+
     sP->nextAt     = nextP->value.i + toMono;
     sP->endAt      = endP->value.i + toMono;
     sP->untilSub   = -1;
@@ -1388,7 +1440,7 @@ static void steppersAdopt(void)
       continue;
     }
 
-    sP->untilSub = (aP->until >= 0) ? rules->watchV[ruleP->untilV[aP->until].watch].sub : -1;
+    untilSet(sP, ruleP, aP);
     sP->by       = aP->by;
     sP->min      = aP->min;
     sP->max      = aP->max;
@@ -1422,7 +1474,7 @@ static void rightsCheck(void)
       CepAction*  aP     = &ruleP->actionV[ax];
       const char* method = NULL;
       char*       body   = NULL;
-      char        path[1100];
+      char*       path   = NULL;
       char        why[600];
 
       if ((aP->entity == NULL) || aP->vars)
@@ -1431,7 +1483,7 @@ static void rightsCheck(void)
       if (aP->kind == CepActionDelete)
       {
         method = "DELETE";
-        snprintf(path, sizeof(path), "/ngsi-ld/v1/entities/%s", aP->entity);   // decoded, as the PEP hands it over
+        path   = strJoin(&alloc, "/ngsi-ld/v1/entities/", aP->entity, NULL);   // decoded, as the PEP hands it over
       }
       else if ((aP->kind == CepActionSet) || (aP->kind == CepActionToggle))
       {
@@ -1447,7 +1499,7 @@ static void rightsCheck(void)
 
         method = "PATCH";
         body   = jsonText(&alloc, bodyP);
-        snprintf(path, sizeof(path), "/ngsi-ld/v1/entities/%s/attrs", aP->entity);
+        path   = strJoin(&alloc, "/ngsi-ld/v1/entities/", aP->entity, "/attrs", NULL);
       }
       else
         continue;
@@ -1494,6 +1546,28 @@ static void tenantsAdopt(void)                   // every data tenant's state on
   }
 }
 
+//
+// reloadLater - what the broker did not do now is tried again: in 1 s, 2 s, ... 30 s
+//
+static void reloadLater(void)
+{
+  reloadAfterMs = (reloadAfterMs == 0) ? 1000 : (reloadAfterMs * 2 > 30000) ? 30000 : reloadAfterMs * 2;
+  reloadAt      = nowMs() + reloadAfterMs;
+}
+
+//
+// watchesApply - the watches' events asked for; not all of them now: again later, with the rules read again
+//
+static bool watchesApply(CepRules* rulesP)
+{
+  if (cepTransport->watchesApply(rulesP) == true)
+    return true;
+
+  reloadLater();
+  logLine("not every subscription made - again in %lld s", reloadAfterMs / 1000);
+  return false;
+}
+
 static void rulesReload(void)
 {
   CepRules* newP = rulesLoad();
@@ -1502,8 +1576,7 @@ static void rulesReload(void)
 
   if (newP == NULL)                              // the broker did not answer, or answered an error (rulesLoad logs it)
   {
-    reloadAfterMs = (reloadAfterMs == 0) ? 1000 : (reloadAfterMs * 2 > 30000) ? 30000 : reloadAfterMs * 2;
-    reloadAt      = nowMs() + reloadAfterMs;
+    reloadLater();
 
     if (rules == NULL)                           // the first read: no rules till one works - never a NULL generation
     {
@@ -1517,18 +1590,19 @@ static void rulesReload(void)
         exit(1);
       }
     }
-    tenantsAdopt();
+    if (rulesRead)
+      tenantsAdopt();
 
     logLine("the rules not read - the %d running kept; read again in %lld s", rules->rules, reloadAfterMs / 1000);
     return;
   }
 
-  reloadAt      = 0;
-  reloadAfterMs = 0;
-
-  cepTransport->watchesApply(newP);
+  reloadAt = 0;
+  if (watchesApply(newP) == true)
+    reloadAfterMs = 0;
   rulesFree(rules);
-  rules = newP;
+  rules     = newP;
+  rulesRead = true;
   tenantsAdopt();
   stateDirty = true;
 
@@ -1592,7 +1666,8 @@ static void engineFree(CorAlloc* allocP)
 {
   if (rules != NULL)
     rulesFree(rules);
-  rules = NULL;
+  rules     = NULL;
+  rulesRead = false;
 
   tenantsFree();                                 // every tenant's patterns and vars
   patterns = NULL;
@@ -1719,8 +1794,8 @@ void engineRun(void)
     if ((cep.tenants == NULL) && (now - refreshedAt >= TENANTS_REFRESH_MS))
     {
       refreshedAt = now;
-      if (tenantsRefresh(rules, now) > 0)
-        cepTransport->watchesApply(rules);
+      if (tenantsRefresh(rulesRead ? rules : NULL, now) > 0)
+        watchesApply(rules);
     }
 
     workAt = queueNow();                         // items waiting: the deadlines up to the first one's arrival only
@@ -1745,8 +1820,7 @@ void engineRun(void)
 
     if (stateDirty && (stateFile != NULL) && (nowMs() - savedAt >= 1000))
     {
-      stateSave();
-      stateDirty = false;
+      stateDirty = (stateSave() == false);         // not written: again in a second
       savedAt    = nowMs();
     }
 

@@ -141,10 +141,25 @@ void varsNote(CepVars* vP, const char* ruleId, const char* key, const char* even
     vP->list = lP;
   }
 
-  free(lP->entity);
-  free(lP->value);
-  lP->entity = strdup(entity);
-  lP->value  = strdup(valueJson);
+  char* newEntity = strdup(entity);
+  char* newValue  = strdup(valueJson);
+
+  if ((newEntity == NULL) || (newValue == NULL))   // both or neither: the event before stays the latest
+  {
+    if (newEntity != NULL) free(newEntity);
+    if (newValue  != NULL) free(newValue);
+    if (lP->value == NULL)                       // the first one: a record always has both
+    {
+      vP->list = lP->next;
+      lastFree(lP);
+    }
+    return;
+  }
+
+  if (lP->entity != NULL) free(lP->entity);
+  if (lP->value  != NULL) free(lP->value);
+  lP->entity = newEntity;
+  lP->value  = newValue;
 }
 
 
@@ -179,6 +194,24 @@ void varsKeep(CepVars* vP, CepRules* rulesP)
 
 // -----------------------------------------------------------------------------
 //
+// lastDot - the last '.' of a name, NULL: none. An event's name may have some of its own (an attribute's URI), what
+// is asked of it has not
+//
+static const char* lastDot(const char* name, int len)
+{
+  for (int ix = len - 1; ix >= 0; ix--)
+  {
+    if (name[ix] == '.')
+      return &name[ix];
+  }
+
+  return NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // varNameCheck - one name, between ${ and }: true if the rule can give it a value
 //
 static bool varNameCheck(CepRule* ruleP, const char* name, int len, char* why, int whyLen)
@@ -186,7 +219,7 @@ static bool varNameCheck(CepRule* ruleP, const char* name, int len, char* why, i
   if ((len == 6) && (strncmp(name, "entity", 6) == 0))
     return true;
 
-  const char* dot = memchr(name, '.', len);
+  const char* dot = lastDot(name, len);
   if (dot == NULL)
   {
     snprintf(why, whyLen, "'${%.*s}' - ${entity}, or ${<event>.entity|value|avg|min|max|sum|count}", len, name);
@@ -311,12 +344,12 @@ static const char* varValue(VarCtx* cP, const char* name, int len, char* why, in
     return t;
   }
 
-  const char* dot   = memchr(name, '.', len);
+  const char* dot   = lastDot(name, len);
   int         evLen = dot - name;
-  char        event[256];
+  char*       event = corAlloc(cP->allocP, evLen + 1);
   char        field[16];
 
-  snprintf(event, sizeof(event), "%.*s", evLen, name);
+  snprintf(event, evLen + 1, "%.*s", evLen, name);
   snprintf(field, sizeof(field), "%.*s", len - evLen - 1, dot + 1);
 
   const char* key = (cP->ruleP->partitioned && (cP->entity != NULL)) ? cP->entity : "";
@@ -354,16 +387,25 @@ static const char* varValue(VarCtx* cP, const char* name, int len, char* why, in
 
 // -----------------------------------------------------------------------------
 //
-// unquoted - a JSON value's text as written into a string: a string without its quotes (and its escapes as they
-// are - an id or a q has none that pass the checks); others as they are
+// unquoted - a JSON value's text as written into a string: a string without its quotes - unescape: and with its
+// escapes resolved; else they stay (an id or a q has none that pass the checks). Others as they are
 //
-static const char* unquoted(CorAlloc* allocP, const char* json, bool* stringP)
+static const char* unquoted(CorAlloc* allocP, const char* json, bool unescape, bool* stringP)
 {
   int len = strlen(json);
 
   *stringP = (len >= 2) && (json[0] == '"') && (json[len - 1] == '"');
   if (*stringP == false)
     return json;
+
+  if (unescape && (strchr(json, '\\') != NULL))
+  {
+    CorJson j;
+    corJsonCreate(&j, allocP);
+    CorNode* nodeP = corJsonParse(&j, corAllocStrdup(allocP, json));   // the parse works in place
+    if ((nodeP != NULL) && (nodeP->type == CorString))
+      return nodeP->value.s;
+  }
 
   char* s = corAlloc(allocP, len - 1);
   memcpy(s, &json[1], len - 2);
@@ -432,7 +474,7 @@ static char* textSubst(VarCtx* cP, const char* s, VarUse use, char* why, int why
       return NULL;
 
     bool        isString;
-    const char* text = unquoted(cP->allocP, json, &isString);
+    const char* text = unquoted(cP->allocP, json, use == VarUseText, &isString);
 
     if (use == VarUseId)
     {

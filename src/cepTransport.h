@@ -60,6 +60,8 @@ typedef struct CepTransport
 
   //
   // The watches of a new generation of rules: what events reach engineQueue from now on (the old ones dropped).
+  // false: the broker did not take them all, but may later - the engine applies them again. One it refuses for good
+  // (a 'where' that is no q) is logged, and not a false.
   // renew: kept alive - true if one was gone (the rules are read again)
   //
   bool (*watchesApply)(struct CepRules* rulesP);

@@ -175,25 +175,21 @@ static void enqueue(const char* ruleId, int action, const char* entity, CorRestV
   }
 
   //
-  // Full: the oldest not out is dropped
+  // Full: the oldest not out is dropped - never the tail, QUEUE_MAX being more than two
   //
   Patch* droppedP = NULL;
   if (tP->len >= QUEUE_MAX)
   {
     Patch** prevPP = tP->sending ? &tP->head->next : &tP->head;
+
     droppedP = *prevPP;
-    if (droppedP != NULL)
+    *prevPP  = droppedP->next;
+    --tP->len;
+    --waiting;
+    if (tP->sending == false)
     {
-      *prevPP = droppedP->next;
-      if (tP->tail == droppedP)
-        tP->tail = (prevPP == &tP->head) ? NULL : tP->head;
-      --tP->len;
-      --waiting;
-      if (prevPP == &tP->head)
-      {
-        tP->backoffMs = 0;
-        tP->dueAt     = 0;
-      }
+      tP->backoffMs = 0;
+      tP->dueAt     = 0;
     }
   }
 
@@ -246,7 +242,7 @@ void senderDelete(const char* ruleId, int action, const char* entity, const char
 //
 // retriable - an answer worth trying again: none at all, 408, 429, 5xx
 //
-static bool retriable(bool answered, int status)
+bool retriable(bool answered, int status)
 {
   return (answered == false) || (status == 408) || (status == 429) || (status >= 500);
 }
@@ -255,7 +251,7 @@ static bool retriable(bool answered, int status)
 
 // -----------------------------------------------------------------------------
 //
-// nextDue - the target whose head is due first (not out); NULL: none. *dueAtP: its time
+// nextDue - the target whose head is due first; NULL: none. *dueAtP: its time
 //
 static Target* nextDue(long long* dueAtP)
 {
@@ -263,8 +259,6 @@ static Target* nextDue(long long* dueAtP)
 
   for (Target* tP = targetList; tP != NULL; tP = tP->next)
   {
-    if ((tP->head == NULL) || tP->sending)
-      continue;
     if ((bestP == NULL) || (tP->dueAt < bestP->dueAt))
       bestP = tP;
   }
@@ -326,15 +320,9 @@ static void* senderThread(void* arg)
     tP->sending = true;
     pthread_mutex_unlock(&mutex);
 
-    char        path[1024];
-    CepResponse resp = { 0 };
-
-    if (pP->verb == CorVerbPost)
-      snprintf(path, sizeof(path), "/entities");
-    else if (pP->verb == CorVerbDelete)
-      snprintf(path, sizeof(path), "/entities/%s", urlEncode(&alloc, id));
-    else
-      snprintf(path, sizeof(path), "/entities/%s/attrs", urlEncode(&alloc, id));
+    CepResponse resp  = { 0 };
+    const char* attrs = (pP->verb == CorVerbDelete) ? "" : "/attrs";
+    const char* path  = (pP->verb == CorVerbPost) ? "/entities" : strJoin(&alloc, "/entities/", urlEncode(&alloc, id), attrs, NULL);
 
     //
     // The author's rights (author.c): the PDP asked first - a no is final, no answer is tried again, as the broker's
@@ -346,12 +334,9 @@ static void* senderThread(void* arg)
 
     if (pP->author != NULL)
     {
-      char ldPath[1100];                         // as the PEP hands it over: decoded (APISIX's uri)
+      // as the PEP hands it over: decoded (APISIX's uri)
+      const char* ldPath = (pP->verb == CorVerbPost) ? "/ngsi-ld/v1/entities" : strJoin(&alloc, "/ngsi-ld/v1/entities/", id, attrs, NULL);
 
-      if (pP->verb == CorVerbPost)
-        snprintf(ldPath, sizeof(ldPath), "/ngsi-ld/v1/entities");
-      else
-        snprintf(ldPath, sizeof(ldPath), "/ngsi-ld/v1/entities/%s%s", id, (pP->verb == CorVerbDelete) ? "" : "/attrs");
       may = authorMay(&alloc, pP->author, verbName(pP->verb), ldPath, pP->body, why, sizeof(why));
     }
 

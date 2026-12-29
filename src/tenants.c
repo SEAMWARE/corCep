@@ -19,7 +19,8 @@
 //
 #include <stdio.h>                               // snprintf
 #include <stdlib.h>                              // calloc, realloc, free
-#include <string.h>                              // strcmp, strdup, strchr
+#include <string.h>                              // strcmp, strdup, strsep
+#include <strings.h>                             // strcasecmp
 
 #include "corAlloc/corAllocBufferInit.h"         // corAllocBufferInit
 #include "corAlloc/corAllocBufferReset.h"        // corAllocBufferReset
@@ -80,7 +81,7 @@ CepTenant* tenantOf(const char* name)
 //
 static CepTenant* tenantAdd(const char* name, CepRules* rulesP, long long now)
 {
-  if ((cep.single == false) && (cep.rulesTenant != NULL) && (strcmp(name, cep.rulesTenant) == 0))
+  if ((cep.single == false) && (cep.rulesTenant != NULL) && (strcasecmp(name, cep.rulesTenant) == 0))
     return NULL;                                 // the rules' own tenant is never a data tenant (--tenant T: it is the only one)
 
   if (tenants == tenantMax)
@@ -216,13 +217,12 @@ int tenantsRefresh(CepRules* rulesP, long long now)
   if (cep.tenants != NULL)                       // --tenants (or --tenant): fixed
   {
     char* list = strdup(cep.tenants);
-    char* save = NULL;
+    char* rest = list;
 
-    if ((list != NULL) && ((list[0] == ',') || (list[0] == 0)))
-      visitAdd("", &visit);                      // ",a" - a leading empty name: the default tenant; "": it alone
-    for (char* name = (list != NULL) ? strtok_r(list, ",", &save) : NULL; name != NULL; name = strtok_r(NULL, ",", &save))
-      visitAdd(name, &visit);
-    free(list);
+    for (char* name = strsep(&rest, ","); name != NULL; name = strsep(&rest, ","))
+      visitAdd(name, &visit);                    // an empty name - ",a", "a,,b", "a," - the default tenant; "": it alone
+    if (list != NULL)
+      free(list);
   }
   else if (tenantVisitHook != NULL)              // in coraine
     tenantVisitHook(visitAdd, &visit);

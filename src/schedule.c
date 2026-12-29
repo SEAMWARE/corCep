@@ -25,15 +25,19 @@
 
 
 
+#define CRON_MAX  1024                           // the longest 'cron' - every second, minute and day listed is 550 characters
+
+
+
 // -----------------------------------------------------------------------------
 //
 // cronField - one field into a bit set; false: not right (why says why)
 //
 static bool cronField(const char* text, int lo, int hi, const char* const* names, unsigned long long* bitsP, bool* starP, const char* what, char* why, int whyLen)
 {
-  char buf[128];
+  char buf[CRON_MAX];
 
-  snprintf(buf, sizeof(buf), "%s", text);
+  strcpy(buf, text);                             // shorter: cronParse has checked it
   *bitsP = 0;
   *starP = (strcmp(buf, "*") == 0);
 
@@ -132,12 +136,18 @@ bool cronParse(const char* text, CepCron* cP, char* why, int whyLen)
 {
   static const char* const months[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC", NULL };
   static const char* const days[]   = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT", NULL };
-  char  buf[256];
+  char  buf[CRON_MAX];
   char* fieldV[7];
   int   fields = 0;
   bool  star;
 
-  snprintf(buf, sizeof(buf), "%s", text);
+  if (strlen(text) >= sizeof(buf))
+  {
+    snprintf(why, whyLen, "'cron' - %d characters at most", CRON_MAX - 1);
+    return false;
+  }
+
+  strcpy(buf, text);
   for (char* f = strtok(buf, " \t"); f != NULL; f = strtok(NULL, " \t"))
   {
     if (fields == 7)
@@ -151,17 +161,10 @@ bool cronParse(const char* text, CepCron* cP, char* why, int whyLen)
     return false;
   }
 
-  //
-  // strtok again inside cronField: the fields are copied out first
-  //
-  char copyV[6][128];
-  for (int ix = 0; ix < fields; ix++)
-    snprintf(copyV[ix], sizeof(copyV[ix]), "%s", fieldV[ix]);
-
   int f = 0;
   if (fields == 6)
   {
-    if (cronField(copyV[f++], 0, 59, NULL, &cP->second, &star, "second", why, whyLen) == false)
+    if (cronField(fieldV[f++], 0, 59, NULL, &cP->second, &star, "second", why, whyLen) == false)
       return false;
   }
   else
@@ -169,11 +172,11 @@ bool cronParse(const char* text, CepCron* cP, char* why, int whyLen)
 
   unsigned long long dow;
 
-  if (cronField(copyV[f++], 0, 59, NULL,   &cP->minute, &star,         "minute",       why, whyLen) == false) return false;
-  if (cronField(copyV[f++], 0, 23, NULL,   &cP->hour,   &star,         "hour",         why, whyLen) == false) return false;
-  if (cronField(copyV[f++], 1, 31, NULL,   &cP->mday,   &cP->mdayStar, "day of month", why, whyLen) == false) return false;
-  if (cronField(copyV[f++], 1, 12, months, &cP->month,  &star,         "month",        why, whyLen) == false) return false;
-  if (cronField(copyV[f++], 0, 7,  days,   &dow,        &cP->wdayStar, "day of week",  why, whyLen) == false) return false;
+  if (cronField(fieldV[f++], 0, 59, NULL,   &cP->minute, &star,         "minute",       why, whyLen) == false) return false;
+  if (cronField(fieldV[f++], 0, 23, NULL,   &cP->hour,   &star,         "hour",         why, whyLen) == false) return false;
+  if (cronField(fieldV[f++], 1, 31, NULL,   &cP->mday,   &cP->mdayStar, "day of month", why, whyLen) == false) return false;
+  if (cronField(fieldV[f++], 1, 12, months, &cP->month,  &star,         "month",        why, whyLen) == false) return false;
+  if (cronField(fieldV[f++], 0, 7,  days,   &dow,        &cP->wdayStar, "day of week",  why, whyLen) == false) return false;
 
   if (dow & (1ULL << 7))                         // 7: Sunday, as 0
     dow = (dow | 1ULL) & ~(1ULL << 7);
@@ -277,37 +280,40 @@ static time_t sunTime(long n, double lat, double lon, bool rise)
 //
 // atNext - the first time after <after> an 'at' rule fires; 0: none within a year (the sun never rises or sets there)
 //
+// The offset is on the time of a day: the first day looked at is the one <after> less the offset is in - a late
+// evening plus an hour is the next day's, and an offset may be longer than a day.
+//
 time_t atNext(const CepRule* ruleP, time_t after)
 {
+  time_t from = after - ruleP->offsetS;
+
   if (ruleP->atKind == CepAtClock)
   {
     struct tm tm;
 
-    for (int days = 0; days < 3; days++)
+    for (int days = 0; days < 4; days++)
     {
-      time_t t = after;
-
-      localtime_r(&t, &tm);
+      localtime_r(&from, &tm);
       tm.tm_mday += days;
       tm.tm_hour  = ruleP->atSecond / 3600;
       tm.tm_min   = (ruleP->atSecond / 60) % 60;
       tm.tm_sec   = ruleP->atSecond % 60;
       tm.tm_isdst = -1;
 
-      time_t at = mktime(&tm) + ruleP->offsetS;
-      if (at > after)
-        return at;
+      time_t t = mktime(&tm);
+      if ((tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec == ruleP->atSecond) && (t > from))   // another hour: one daylight saving skips
+        return t + ruleP->offsetS;
     }
     return 0;
   }
 
-  long n0 = (long) floor(after / 86400.0 + 2440587.5 - 2451545.0) - 1;
+  long n0 = (long) floor(from / 86400.0 + 2440587.5 - 2451545.0) - 1;
 
   for (long n = n0; n < n0 + 370; n++)
   {
     time_t t = sunTime(n, ruleP->lat, ruleP->lon, ruleP->atKind == CepAtSunrise);
 
-    if ((t != 0) && (t + ruleP->offsetS > after))
+    if ((t != 0) && (t > from))
       return t + ruleP->offsetS;
   }
 

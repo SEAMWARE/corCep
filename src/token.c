@@ -61,7 +61,7 @@ static long long jwtExp(const char* jwt)
 
     if (v < 0)
       return 0;
-    value = (value << 6) | v;
+    value = ((value << 6) | v) & 0xFFFF;         // the bits not written yet: 12 at most
     bits += 6;
     if (bits >= 8)
     {
@@ -106,8 +106,16 @@ static bool commandRun(char* why, int whyLen)
     return false;
   }
 
-  free(token);
-  token = strdup(line);
+  char* newToken = strdup(line);
+  if (newToken == NULL)
+  {
+    snprintf(why, whyLen, "--token-command: out of memory");
+    return false;
+  }
+
+  if (token != NULL)
+    free(token);
+  token = newToken;
 
   long long exp = jwtExp(token);
   time_t    now = time(NULL);

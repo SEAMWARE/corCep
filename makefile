@@ -12,8 +12,11 @@
 #   make install         $(PREFIX)/bin/corCep (PREFIX=/usr/local; DESTDIR for packaging)
 #   make uninstall
 #   make clean
+#   make unit            the unit tests (test/unit): every source file alone, no broker. T=<text>: the tests with it in their names
+#   make unit-san        the same with AddressSanitizer and UndefinedBehaviorSanitizer
+#   make unit-valgrind   the same under valgrind
 #   make BUILD=debug EXTRA_CFLAGS=-fsanitize=address EXTRA_LDFLAGS=-fsanitize=address   (AddressSanitizer)
-#   make coverage        the functional tests on an instrumented corCep (obj/coverage/corCep): coverage/index.html
+#   make coverage        the unit and the functional tests on instrumented code (obj/coverage): coverage/index.html
 #
 # Built on the cor-libs, as coraine is: SIBLING checkouts (../corRest, ../corJson, ...) built there,
 # `-I..` and the archives linked by path. COR_LIBS=<dir> for checkouts elsewhere.
@@ -28,6 +31,8 @@ ifeq ($(BUILD),debug)
   OPT       = -g -O0
 else ifeq ($(BUILD),coverage)
   OPT       = -g -O0 --coverage -fprofile-update=atomic   # atomic: no negative counts from the threads (GCC bug 68080)
+else ifeq ($(BUILD),san)
+  OPT       = -g -O1 -U_FORTIFY_SOURCE -fsanitize=address,undefined -fno-sanitize-recover=undefined
 else
   OPT       = -O2
 endif
@@ -214,9 +219,57 @@ valgrind-plugin:
 test: functest
 
 #
-# coverage - how much of corCep the functional tests run: corCep built with --coverage into obj/coverage (from
-# scratch: a stale .gcno of a source gone counts as never run), the suite run on THAT binary (CEP_BIN - ./corCep is
-# left as it is), then gcovr: a summary on the terminal, line by line in coverage/index.html.
+# unit - test/unit/<file>Test.c: what src/<file>.c decides, with no broker and no network but 127.0.0.1's. One program:
+# corBase's runner (corUnitTest.c), the tests, and every object of corCep but main's and the plugin's as an archive -
+# a test that needs what a file keeps static #includes the .c, and the archive's copy is then not linked in.
+#
+# test/unit/mocks.h names the functions a test can replace (out of memory, a disk full, no thread): the linker's
+# --wrap does it. T=<text>: only the tests with <text> in their names. UNIT_CFLAGS: more flags for the tests.
+#
+UNIT_DIR     = $(OBJDIR)/unit
+UNIT_SOURCES = $(wildcard test/unit/*.c)
+UNIT_OBJECTS = $(UNIT_SOURCES:test/unit/%.c=$(UNIT_DIR)/%.o) $(UNIT_DIR)/corUnitTest.o
+UNIT_MOCKS   = $(shell awk -F', *' '/^COR_MOCK/ { print $$2 }' test/unit/mocks.h)
+UNIT_LINK    = $(if $(filter coverage,$(BUILD)),--coverage) $(if $(filter san,$(BUILD)),-fsanitize=address -fsanitize=undefined)
+UNIT_CFLAGS ?=
+
+$(UNIT_DIR)/%.o: test/unit/%.c | $(OBJDIR)/stack.h
+	@mkdir -p $(UNIT_DIR)
+	$(CC) $(CFLAGS) $(UNIT_CFLAGS) -Isrc -c $< -o $@
+
+$(UNIT_DIR)/corUnitTest.o: $(COR_LIBS)/corBase/corUnitTest.c
+	@mkdir -p $(UNIT_DIR)
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -c $< -o $@
+
+$(UNIT_DIR)/libcorcepunit.a: $(filter-out $(OBJDIR)/corCep.o,$(OBJECTS))
+	@mkdir -p $(UNIT_DIR)
+	rm -f $@
+	ar rcs $@ $^
+
+# corCep's main under another name: the tests' program has its own
+$(UNIT_DIR)/corCepMain.o: $(OBJDIR)/corCep.o
+	@mkdir -p $(UNIT_DIR)
+	objcopy --redefine-sym main=corCepMain $< $@
+
+$(OBJDIR)/corCepUnit: $(UNIT_OBJECTS) $(UNIT_DIR)/corCepMain.o $(UNIT_DIR)/libcorcepunit.a $(COR_ARCHIVES)
+	$(CC) $(EXTRA_LDFLAGS) $(UNIT_LINK) -o $@ $(UNIT_OBJECTS) $(UNIT_DIR)/corCepMain.o $(UNIT_DIR)/libcorcepunit.a $(UNIT_MOCKS:%=-Wl,--wrap=%) $(LIBS)
+
+unit: $(OBJDIR)/corCepUnit
+	$(OBJDIR)/corCepUnit $(T)
+
+unit-san:
+	$(MAKE) BUILD=san obj/san/corCepUnit
+	obj/san/corCepUnit $(T)
+
+unit-valgrind:
+	$(MAKE) BUILD=debug obj/debug/corCepUnit
+	valgrind -q --leak-check=full --errors-for-leak-kinds=definite,indirect --error-exitcode=9 obj/debug/corCepUnit $(T)
+
+#
+# coverage - how much of corCep the unit and the functional tests run, counted together: corCep and the unit tests built
+# with --coverage into obj/coverage (from scratch: a stale .gcno of a source gone counts as never run), the unit tests
+# run, the suite run on THAT binary (CEP_BIN - ./corCep is left as it is), then gcovr: a summary on the terminal, line
+# by line in coverage/index.html.
 #
 # corCep's own src/ only. The cor-libs it links are not instrumented: they are sibling checkouts coraine builds
 # from too, and instrumenting them there would leave them -O0 --coverage for whatever is built next.
@@ -229,7 +282,8 @@ GCOVR        ?= $(shell command -v gcovr || echo $(HOME)/git/ngsi-ld-test-suite/
 
 coverage:
 	rm -rf obj/coverage coverage
-	$(MAKE) BUILD=coverage obj/coverage/corCep
+	$(MAKE) BUILD=coverage obj/coverage/corCep obj/coverage/corCepUnit
+	obj/coverage/corCepUnit > obj/coverage/unit.log 2>&1 || { cat obj/coverage/unit.log; exit 1; }
 	CEP_BIN=$(CURDIR)/obj/coverage/corCep $(CORTEST) $(CORTEST_ARGS); echo $$? > obj/coverage/suite-status
 	mkdir -p coverage
 	$(GCOVR) --root . -f 'src/' --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
@@ -264,6 +318,6 @@ uninstall:
 clean:
 	rm -rf obj corCep libcorcep.a cep.so coverage
 
-.PHONY: all libcorcep.a test functest functest-plugin functest-both valgrind-plugin plugin-all plugin-install plugin-i plugin-debug plugin-di plugin-cdi plugin-ci plugin-clean coverage valgrind install uninstall clean FORCE
+.PHONY: all libcorcep.a unit unit-san unit-valgrind test functest functest-plugin functest-both valgrind-plugin plugin-all plugin-install plugin-i plugin-debug plugin-di plugin-cdi plugin-ci plugin-clean coverage valgrind install uninstall clean FORCE
 
--include $(DEPS)
+-include $(DEPS) $(UNIT_OBJECTS:.o=.d)

@@ -95,6 +95,7 @@ bool listenerStart(void)
   if (pthread_create(&tid, NULL, serve, NULL) != 0)
   {
     logLine("the listener: no thread");
+    corHttpRelease(&server);                     // the port closed
     return false;
   }
   pthread_detach(tid);

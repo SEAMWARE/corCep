@@ -1,0 +1,148 @@
+#
+# FILE            cep_options_refused.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The command line (corCep.c): what corCep does not start with - exit 1, and why. --version needs nothing.
+#
+--NAME--
+The command line: corCep does not start with options that do not go together, or name what is not there
+
+--TAGS--
+cep options standalone
+
+--INIT--
+cepTestInit
+dryRunKeys > /dev/null
+
+--RUN--
+D="$CEP_TEST_DIR"
+URL="http://$CEP_BROKER_HOST:$CEP_BROKER_PORT"
+refused() {  # refused <options...>
+  timeout 5 "$CEP_BIN" --port "$CEP_PORT" "$@" 2>&1 | sed "s|$D|...|g;s|port $CEP_PORT|port <port>|;s|^[0-9-]* [0-9:.]* ||;s|^corCep [0-9].*|corCep ...|"
+  echo "exit: ${PIPESTATUS[0]}"
+}
+
+
+echo "01. The broker: not a URL, not there"
+echo "===================================="
+refused --broker 127.0.0.1:1026
+refused --broker http://127.0.0.1:9 --tenant t
+echo
+echo
+
+
+echo "02. The tenants"
+echo "==============="
+refused --broker "$URL" --tenant t --tenants a,b
+refused --broker "$URL" --tenant t --rules-tenant rules
+refused --broker "$URL" --rules-tenant ""
+echo
+echo
+
+
+echo "03. The token, the broker's certificate"
+echo "======================================="
+refused --broker "$URL" --token-env CORCEP_NO_SUCH_VARIABLE
+refused --broker "$URL" --token-command "exit 3"
+refused --broker "$URL" --broker-cert "$D/none.pem"
+refused --broker "$URL" --broker-cert "$D/tenant"
+echo
+echo
+
+
+echo "04. The authors' rights: --pdp, --author-jwks and --author-issuer together"
+echo "=========================================================================="
+refused --broker "$URL" --pdp http://127.0.0.1:9
+refused --broker "$URL" --author-jwks "$D/jwks.json"
+refused --broker "$URL" --pdp http://127.0.0.1:9 --author-jwks "$D/jwks.json"
+echo
+echo
+
+
+echo "05. /dry-run: a role to ask for"
+echo "==============================="
+refused --broker "$URL" --jwks "$D/jwks.json" --editor-role ""
+echo
+echo
+
+
+echo "06. The port taken"
+echo "=================="
+cepStart
+refused --broker "$URL" --tenant t
+echo
+echo
+
+
+echo "07. --version, and nothing else"
+echo "==============================="
+"$CEP_BIN" --version | sed -n '1s/[0-9.]\+$/X.Y.Z/p'
+echo
+echo
+
+
+--TEARDOWN--
+cepStop
+
+--EXPECT--
+01. The broker: not a URL, not there
+====================================
+corCep: --broker 127.0.0.1:1026 - an http:// or https:// URL
+exit: 1
+corCep ...
+GET /subscriptions: Connection failed
+exit: 1
+
+
+02. The tenants
+===============
+corCep: --tenant is one tenant for all - not with --rules-tenant, --tenants
+exit: 1
+corCep: --tenant is one tenant for all - not with --rules-tenant, --tenants
+exit: 1
+corCep: --rules-tenant - a tenant of its own, not the default one
+exit: 1
+
+
+03. The token, the broker's certificate
+=======================================
+corCep: --token-env CORCEP_NO_SUCH_VARIABLE - the variable is not set
+exit: 1
+corCep: --token-command: 'exit 3' failed
+exit: 1
+corCep: --broker-cert .../none.pem - cannot be read
+exit: 1
+corCep: --broker-cert .../tenant - no PEM certificate in it
+exit: 1
+
+
+04. The authors' rights: --pdp, --author-jwks and --author-issuer together
+==========================================================================
+corCep: --pdp and --author-jwks go together (and --author-issuer)
+exit: 1
+corCep: --pdp and --author-jwks go together (and --author-issuer)
+exit: 1
+corCep: --pdp and --author-issuer go together (and --author-jwks)
+exit: 1
+
+
+05. /dry-run: a role to ask for
+===============================
+corCep: --roles-claim and --editor-role: neither may be empty
+exit: 1
+
+
+06. The port taken
+==================
+corCep ...
+the listener: port <port> could not be opened
+exit: 1
+
+
+07. --version, and nothing else
+===============================
+corCep X.Y.Z
+
+

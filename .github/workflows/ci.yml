@@ -46,12 +46,13 @@ jobs:
         run: stack/corCep/test/funcTests/broker.sh up
 
       #
-      # Release first (-O2 finds what -O0 does not), then the debug build the tests run on.
+      # Release first (-O2 finds what -O0 does not), its unit tests, then the coverage build: the unit tests and the
+      # functional tests run on it, once, and the coverage per file is printed at the end.
       # COR_LIBS_KEEP: bootstrap clones corCep too (corLibs#41) - here stack/corCep is this PR, leave it.
       # corTest sorts JSON bodies with the corJson tool and refuses to run without it - built by bootstrap.sh,
       # not on PATH in the image.
       #
-      - name: Build the cor libs and corCep, run the functional tests
+      - name: Build the cor libs and corCep, run the unit and the functional tests, print the coverage
         run: |
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/stack:/stack" -w /stack/corCep \
@@ -61,9 +62,10 @@ jobs:
               set -e
               (cd ../corLibs && COR_LIBS_KEEP=corCep ./bootstrap.sh)
               make BUILD=release
+              make BUILD=release unit
               make clean
-              make BUILD=debug
-              ../corLibs/bin/corTest --noColor'
+              pip install --break-system-packages --quiet gcovr==8.6
+              make coverage GCOVR=gcovr CORTEST=../corLibs/bin/corTest CORTEST_ARGS=--noColor'
 
       - name: Stop the broker
         if: always()
@@ -78,10 +80,11 @@ jobs:
             stack/corCep/test/funcTests/cases/*.out
             stack/corCep/test/funcTests/cases/*.diff
             stack/corCep/test/funcTests/cases/*.stderr
+            stack/corCep/obj/coverage/unit.log
             stack/functest/
 
   #
-  # The plugin form against coraine's main: THIS PR's cep.so inside a coraine built from main, the 38 plugin-form
+  # The plugin form against coraine's main: THIS PR's cep.so inside a coraine built from main, the plugin-form
   # tests (make functest-plugin). coraine's CI runs the same tests with corCep's main against ITS change; this job is
   # the other direction - a corCep change that breaks inside coraine (the bridge contract, the exported cor-lib
   # symbols coraine provides) is red here, not first in coraine's CI after the merge.
